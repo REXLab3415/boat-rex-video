@@ -1,0 +1,177 @@
+name: 過去日の出走表を、公式から取って足す(手動)
+
+# 使うとき: 公式の出走表PDFが残っている昨日以前の日の出走表を、いまの data/race_card_latest.json に「足す」。
+#   ・いまのファイルの中身(今日の分など)は、1文字も変えない。足すのは、指定した日の分だけ。
+#   ・足したあと、全レース検証(公開側で実行)を、その日で自動で起動する(start_run が yes のとき)。
+# 守ること:
+#   ・出走表を取るプログラム(fetch_race_card.py)は、そのまま動かすと、ファイルを「その日だけ」に置き換える。
+#     そのため、取った結果を別の場所へ移し、元の内容を戻してから、足す。
+#   ・足した結果が、保存済みの結果(data/raw)と、レース数・艇数で合わなければ、何も保存しないで赤で終える。
+#   ・公式から拒否(403)されたら、止める。停止の目印(fetch_stopped.flag)は、保存しない。
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "足す日(YYYY-MM-DD。例 2026-11-29)。昨日以前の日だけ"
+        required: true
+      start_run:
+        description: "足したあと、全レース検証(公開側で実行)を、この日で自動で起動する(yes か no)"
+        required: false
+        default: "yes"
+
+permissions:
+  contents: read
+  actions: write      # 全レース検証(公開側で実行)を起動するため(非公開側への書き込みは BSP_TOKEN)
+
+concurrency:
+  group: boat-data-update
+  cancel-in-progress: false
+
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 非公開側(boat-scenario-pro)を取得
+        uses: actions/checkout@v4
+        with:
+          repository: REXLab3415/boat-scenario-pro
+          ref: main
+          token: ${{ secrets.BSP_TOKEN }}
+
+      - name: Pythonをセットアップ
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 停止の目印を確認
+        run: |
+          if [ -f fetch_stopped.flag ]; then
+            echo "::error::公式サイトからの取得は停止中です(fetch_stopped.flag があります)。公式にはアクセスしません。"
+            exit 1
+          fi
+
+      - name: 日付を確認
+        id: d
+        env:
+          DATE_INPUT: ${{ github.event.inputs.date }}
+        run: |
+          if ! echo "$DATE_INPUT" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || ! date -d "$DATE_INPUT" +%Y%m%d > /dev/null 2>&1; then
+            echo "::error::日付の形式が正しくありません。2026-11-29 のように入力してください(入力: $DATE_INPUT)。公式にはアクセスしていません"
+            exit 1
+          fi
+          D="$(date -d "$DATE_INPUT" +%Y%m%d)"
+          TODAY="$(TZ=Asia/Tokyo date +%Y%m%d)"
+          if [ "$D" -ge "$TODAY" ]; then
+            echo "::error::今日以降の日は足せません(入力: $DATE_INPUT)。昨日以前の日を入れてください。公式にはアクセスしていません"
+            exit 1
+          fi
+          if python3 -c "import json,sys; c=json.load(open('data/race_card_latest.json',encoding='utf-8')); sys.exit(0 if c.get('$D') else 1)"; then
+            echo "::notice::$D の出走表は、すでに入っています。公式にはアクセスしません。"
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "d=$D" >> "$GITHUB_OUTPUT"
+
+      - name: 公式から取って、いまのファイルに足す
+        if: steps.d.outputs.already != 'true'
+        env:
+          D: ${{ steps.d.outputs.d }}
+        run: |
+          pip install pdfplumber
+          cp data/race_card_latest.json /tmp/card_before.json
+          rc=0
+          python fetch_race_card.py "$D" || rc=$?
+          # fetch_race_card.py は、ファイルを「その日だけ」に置き換えてしまう。結果を別の場所へ移して、元の内容を戻す
+          cp data/race_card_latest.json /tmp/card_new.json
+          cp /tmp/card_before.json data/race_card_latest.json
+          git checkout -- data/close_times.json 2>/dev/null || true
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::公式からの取得が、途中で止まりました(終了コード $rc)。何も保存していません"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import gzip, json, os, sys
+          d = os.environ["D"]
+          old = json.load(open("/tmp/card_before.json", encoding="utf-8"))
+          new = json.load(open("/tmp/card_new.json", encoding="utf-8"))
+          def fail(msg):
+              print("::error::" + msg + "。何も保存していません")
+              sys.exit(1)
+          if set(new.keys()) != {d}:
+              fail("取った結果の日付が想定と違います: %s" % sorted(new.keys()))
+          day = new[d]
+          if not day:
+              fail("公式に %s の出走表がありませんでした" % d)
+          races = 0
+          for v, rs in day.items():
+              for rn, boats in rs.items():
+                  if len(boats) != 6:
+                      fail("場%sの%sレースが6艇分になっていません(%d艇)" % (v, rn, len(boats)))
+                  races += 1
+          raw_path = "data/raw/%s.json.gz" % d
+          if os.path.exists(raw_path):
+              raw = json.load(gzip.open(raw_path, "rt", encoding="utf-8"))
+              want = {(r["venue"], r["race_no"]) for r in raw}
+              if races != len(want):
+                  fail("レース数が、保存済みの結果と合いません(出走表 %d レース・結果 %d レース)" % (races, len(want)))
+              print("保存済みの結果と一致: %d レース" % races)
+          else:
+              for v, rs in day.items():
+                  if len(rs) != 12:
+                      fail("場%sが12レースになっていません(%dレース)" % (v, len(rs)))
+              print("保存済みの結果が無いため、各場12レース・6艇で確認: %d レース" % races)
+          if d in old and old[d]:
+              fail("%s は、すでに入っています" % d)
+          merged = dict(old)
+          merged[d] = day
+          for k in old:
+              if merged[k] != old[k]:
+                  fail("いまの出走表の中身が変わってしまいます")
+          if set(merged.keys()) != set(old.keys()) | {d}:
+              fail("日付の数が合いません")
+          tmp = "data/race_card_latest.json.tmp"
+          with open(tmp, "w", encoding="utf-8") as f:
+              json.dump(merged, f, ensure_ascii=False, indent=2)
+          os.replace(tmp, "data/race_card_latest.json")
+          print("足しました: %s(%d場・%dレース)。ファイルの日付: %s" % (d, len(day), races, sorted(merged.keys())))
+          PY
+
+      - name: 非公開側へ保存(data/race_card_latest.json だけ)
+        if: steps.d.outputs.already != 'true'
+        env:
+          D: ${{ steps.d.outputs.d }}
+        run: |
+          git config user.name "boat-scenario-pro-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/race_card_latest.json
+          if git diff --quiet --cached; then
+            echo "::error::出走表が足されていません"
+            exit 1
+          fi
+          git commit -m "出走表を足す(過去日): $D"
+          # GitHub側の一時的なエラーで書き込みが断られることがある。最大5回、30秒あけてやり直す
+          push_once() { git pull --rebase origin main || true; git push; }
+          n=0
+          until push_once; do
+            n=$((n+1))
+            if [ "$n" -ge 5 ]; then echo "::error title=書き込めませんでした::5回やり直しても、git push が通りませんでした"; exit 1; fi
+            echo "::warning::git push が断られました。30秒あけて、やり直します($n/5)"
+            sleep 30
+          done
+
+      - name: 全レース検証(公開側で実行)を、この日で起動
+        if: ${{ github.event.inputs.start_run == 'yes' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATE_INPUT: ${{ github.event.inputs.date }}
+        run: |
+          n=0
+          until gh workflow run allrace-run-public.yml --repo REXLab3415/boat-rex-video --ref main -f date="$DATE_INPUT"; do
+            n=$((n+1))
+            if [ "$n" -ge 5 ]; then echo "::error::全レース検証の起動が、5回とも断られました。手で動かしてください"; exit 1; fi
+            echo "::warning::起動が断られました。30秒あけて、やり直します($n/5)"
+            sleep 30
+          done
+          echo "::notice::全レース検証(公開側で実行)を $DATE_INPUT で起動しました。実行の一覧で確認してください"
