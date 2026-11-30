@@ -15,7 +15,7 @@
   7. ツール紹介ショート(T)   15:10〜19:30 uploaded/T_toolshort.json が無い → tool-short.yml を起動
 
 二重起動の防止: 動いている・順番待ち・直近20分以内に起動した実行があれば、起動しない。投稿記録がある項目は、何もしない。
-やり直しの上限: 失敗が4回(動画)・3回(そのほか)に達した項目は、起動を止めて、メールで知らせる。
+やり直しの上限: 失敗が3回(動画は、成功を挟まずに連続3回。時間切れで続きへ進んだ回は、失敗に数えない)・3回(そのほか)に達した項目は、起動を止めて、メールで知らせる。
 メール: 日本時間 7時台・12時台・19時台の最初の回に、まだ終わっていない主な項目を、1通にまとめて送る(Xのメールは含めない)。
 """
 import json
@@ -106,13 +106,25 @@ def decide(env):
     def fails(wf, since):
         return sum(1 for r in env.runs(wf) if r.get("conclusion") == "failure" and parse_ts(r["createdAt"]) >= since)
 
+    def cfails(wf, since):
+        """新しい実行から順に、成功が出るまでの、連続した失敗の数。時間切れで「続きが要る」と止まった回は、成功として終わるので、数えない"""
+        n = 0
+        for r in sorted(env.runs(wf), key=lambda x: x["createdAt"], reverse=True):
+            if parse_ts(r["createdAt"]) < since:
+                break
+            if r.get("conclusion") == "failure":
+                n += 1
+            elif r.get("conclusion") == "success":
+                break
+        return n
+
     def manual_starts(wf, since):
         return sum(1 for r in env.runs(wf) if r.get("event") == "workflow_dispatch" and parse_ts(r["createdAt"]) >= since)
 
     actions, pending, notes = [], [], []
 
-    def handle(key, label, report, wfs, since, limit, wf, inputs, ok):
-        """ok=True なら終わっている。wfs=動いていたら待つ実行、wf=起こす実行"""
+    def handle(key, label, report, wfs, since, limit, wf, inputs, ok, consec=False):
+        """ok=True なら終わっている。wfs=動いていたら待つ実行、wf=起こす実行。consec=True なら、失敗の数え方を「連続した失敗」にする"""
         if ok:
             return
         if report:
@@ -120,7 +132,7 @@ def decide(env):
         if any(busy(w) for w in wfs):
             notes.append(f"{key}: 実行中か、起動直後のため、待ちます")
             return
-        n = sum(fails(w, since) for w in set(wfs + [wf]))
+        n = sum((cfails if consec else fails)(w, since) for w in set(wfs + [wf]))
         if n >= limit:
             notes.append(f"{key}: 失敗が{n}回に達したため、自動の起動は止めます")
             if report:
@@ -131,8 +143,8 @@ def decide(env):
     # 1. 答え合わせ動画(前日分)
     if inwin(0, 10, 19):
         handle("video", f"答え合わせ動画({D})が、まだ上がっていません", True,
-               ["allrace-run-public.yml", "video.yml"], day0, 4,
-               "allrace-run-public.yml", {"date": Dd}, env.rec(D) is not None)
+               ["allrace-run-public.yml", "video.yml"], day0, 3,
+               "allrace-run-public.yml", {"date": Dd}, env.rec(D) is not None, consec=True)
 
     # 2. 出走表サイトの更新(今日の毎日の更新が、成功したか)
     if inwin(7, 10, 19):
