@@ -43,6 +43,27 @@ jobs:
           if [ -f "allrace_out/$D/check.json" ]; then echo "saved=yes" >> "$GITHUB_OUTPUT"; else echo "saved=no" >> "$GITHUB_OUTPUT"; fi
           if python3 -c "import json,sys; c=json.load(open('data/race_card_latest.json',encoding='utf-8')); sys.exit(0 if c.get('$D') else 1)" 2>/dev/null; then echo "card=yes" >> "$GITHUB_OUTPUT"; else echo "card=no" >> "$GITHUB_OUTPUT"; fi
 
+      # 出走表(data/race_card_latest.json)は、今日の1日分しか入らない。日本時間3:00の更新で、前日の分が消える。
+      # 全レース検証の取り直しには、その日の出走表が要るので、更新の前に、日付ごとに残しておく(cards_saved/日付.json。直近14日分)。
+      # 下の「更新されたデータをコミット」で保存される。data/ の外に置くので、公開サイトにも出ない。
+      - name: 出走表を日付ごとに残す(更新の前に。何も変えない・失敗しても止めない)
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, re
+          c = json.load(open('data/race_card_latest.json', encoding='utf-8'))
+          os.makedirs('cards_saved', exist_ok=True)
+          for k, v in c.items():
+              if re.fullmatch(r'\d{8}', k) and v:
+                  with open(f'cards_saved/{k}.json', 'w', encoding='utf-8') as f:
+                      json.dump({k: v}, f, ensure_ascii=False, separators=(',', ':'))
+                  print(f'残しました: cards_saved/{k}.json')
+          files = sorted(glob.glob('cards_saved/*.json'))
+          for f in files[:-14]:
+              os.remove(f)
+              print(f'古いので消しました: {f}')
+          PY
+
       - name: Pythonをセットアップ
         uses: actions/setup-python@v5
         with:
@@ -91,10 +112,17 @@ jobs:
           git config user.name "boat-scenario-pro-bot"
           git config user.email "actions@users.noreply.github.com"
           git add data/
+          if [ -d cards_saved ]; then git add -A cards_saved; fi      # 日付ごとの出走表の保存(古い分の削除も含む)
           if [ -f fetch_stopped.flag ]; then git add fetch_stopped.flag; fi
           git diff --quiet --cached || git commit -m "daily data update: $(date -u +'%Y-%m-%d')"
-          git pull --rebase origin main || true
-          git push
+          # 全レース検証の保存(allrace_out)と、書き込みがぶつかって断られることがある。最大5回、30秒あけてやり直す
+          n=0
+          until { git pull --rebase origin main || true; git push; }; do
+            n=$((n + 1))
+            if [ "$n" -ge 5 ]; then echo "::error title=書き込めませんでした::5回やり直しても、git push が通りませんでした"; exit 1; fi
+            echo "::warning::git push が断られました。30秒あけて、やり直します($n/5)"
+            sleep 30
+          done
 
       # ここから、Cloudflare Workersへの公開。
       # Netlifyのような「後から自動で気づいて公開する」方式ではなく、
@@ -175,8 +203,13 @@ jobs:
           if [ -d news_data ]; then git add -f news_data; fi
           if [ -f data/race_card_latest.json ]; then git add data/race_card_latest.json; fi
           git diff --quiet --cached || git commit -m "全場の出走表の材料: $(date -u +'%Y-%m-%d')"
-          git pull --rebase origin main || true
-          git push
+          n=0
+          until { git pull --rebase origin main || true; git push; }; do
+            n=$((n + 1))
+            if [ "$n" -ge 5 ]; then echo "::error title=書き込めませんでした::5回やり直しても、git push が通りませんでした"; exit 1; fi
+            echo "::warning::git push が断られました。30秒あけて、やり直します($n/5)"
+            sleep 30
+          done
 
       - name: 全場の出走表の結果を表示(公開できていなければ、この回を赤で終える。見張りが、やり直す)
         if: always()

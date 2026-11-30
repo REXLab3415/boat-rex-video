@@ -4,6 +4,14 @@ name: 全レース検証(公開側で実行)
 # 保存(allrace_out)は非公開側へ書き戻す。動画の材料(days/日付.json)は、この公開側にそのまま置き、動画づくり(video.yml)を起動する。
 # 公開側の実行時間は無料。実行の記録は誰でも見られるので、取ったページ(run_out)の保存は付けていない。
 # 非公開側の同名の流れ(全レース検証(毎晩の本番))と、同じ日を二重に動かさないよう、「保存済みなら止まる」の仕組みは元のまま。
+#
+# 【続きから動く仕組み(2026-11-30)】公式からページを取るのに、1日で約1時間かかる(11/28は56分)。外から75分で切られると、取ったページが捨てられて、
+# やり直しても、また最初から。だから、次のようにした。
+#   ① プログラムが60分で自分から止まる(終了コード4。何も保存しない)。取ったページ(run_out/pages)は、GitHubの使い回し置き場(cache)に残す。
+#   ② 自分で自分を起動し直す(source=continue)。次の実行は、残したページを待たずに使って、続きから進む。終わって保存できるまで繰り返す。
+#   ③ 出走表は毎日3:00に入れ替わって、前日の分が消える。そこで、毎日の更新が、出走表を日付ごとに残す(cards_saved/)。
+#      それも無いときは、非公開側の履歴(GitHub)から探す。
+# 続きの上限は12回(暴走を防ぐため)。公式から403・429が返ったときは、続けない。
 on:
   schedule:
     - cron: "0 15 * * *"      # 日本時間 0:00(GitHubの予定の実行は、数時間遅れることがある。公開側では、この予定が本線)
@@ -13,8 +21,12 @@ on:
         description: "対象の日(YYYY-MM-DD。例 2026-10-31)。空欄なら、保存済みの出走表のうち、今日以前でいちばん新しい日"
         required: false
         default: ""
+      attempt:
+        description: "何回目の実行か(自動の続きが入れる。手で動かすときは、空欄のまま)"
+        required: false
+        default: ""
       source:
-        description: "合図の目印(Cloudflareが自動で入れる。手で動かすときは、空欄のまま。空欄でも、保存済みの日は、公式に触らず、動画の材料だけを置き直す。保存のない日だけ、取る。保存済みの日を取り直したいときだけ force と入れる)"
+        description: "合図の目印(Cloudflareと続きの実行が自動で入れる。手で動かすときは、空欄のまま。空欄でも、保存済みの日は、公式に触らず、動画の材料だけを置き直す。保存のない日だけ、取る。保存済みの日を取り直したいときだけ force と入れる)"
         required: false
         default: ""
 
@@ -22,14 +34,16 @@ permissions:
   contents: write      # この公開側に days/日付.json を置くため(非公開側への書き込みは BSP_TOKEN)
   actions: write       # video.yml を起動するため
 
+# 毎日の更新(daily-public.yml)と、順番待ちの枠を分ける。同じ枠だと、数時間続く全レース検証が、3:00・7:00のサイト更新を待たせ続けるため。
+# (書き込みがぶつかっても、保存・コミットの手順が、やり直す作りになっている)
 concurrency:
-  group: boat-data-update
+  group: allrace-run-public
   cancel-in-progress: false
 
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 75      # 全場(約325回・3秒あけて約17分)+計算
+    timeout-minutes: 120      # 取得は60分で自分から止まる(下の ALLRACE_DEADLINE_MIN)。準備・計算・保存の分を足した上限
     steps:
       - name: 非公開側(boat-scenario-pro)を取得
         uses: actions/checkout@v4
@@ -48,12 +62,57 @@ jobs:
         env:
           SOURCE_INPUT: ${{ github.event.inputs.source }}
           DATE_INPUT: ${{ github.event.inputs.date }}
+          GH_TOKEN: ${{ secrets.BSP_TOKEN }}      # 非公開側の履歴から、前日の出走表を探すときに使う(読むだけ)
         run: |
           # 対象の日は、allrace_run.py と同じ決め方: 保存済みの出走表のうち、今日(日本時間)以前でいちばん新しい日。
           # GitHubの予定の実行は、日付をまたいで遅れることがあるため、「今日」には決め打ちしない。
           TARGET="$(python3 -c "import json,datetime; t=(datetime.datetime.utcnow()+datetime.timedelta(hours=9)).strftime('%Y%m%d'); c=json.load(open('data/race_card_latest.json',encoding='utf-8')); k=[x for x in c if x<=t and c[x]]; print(max(k) if k else '')" 2>/dev/null || true)"
           # 取り直すには、その日の出走表が要る(7:00の更新で、前日の出走表は消える)。無いのに取り直すと、何時間も使って、何も作れずに終わる
-          has_card() { python3 -c "import json,sys; c=json.load(open('data/race_card_latest.json',encoding='utf-8')); sys.exit(0 if c.get('$1') else 1)"; }
+          # 出走表があるか: 最新の出走表(data/race_card_latest.json)か、日付ごとの保存(cards_saved/日付.json)のどちらかに、その日の分があればよい
+          has_card() { python3 - "$1" <<'PY'
+          import json, sys
+          d = sys.argv[1]
+          try:
+              c = json.load(open('data/race_card_latest.json', encoding='utf-8'))
+          except Exception:
+              c = {}
+          if c.get(d):
+              sys.exit(0)
+          try:
+              s = json.load(open(f'cards_saved/{d}.json', encoding='utf-8'))
+          except Exception:
+              s = {}
+          sys.exit(0 if s.get(d) else 1)
+          PY
+          }
+          # どちらにも無いとき: 非公開側の履歴(その日の更新のコミット)から、その日の出走表を探して、cards_saved/日付.json に置く(この実行の手元だけ。コミットしない)
+          recover_card() {
+            D="$1"
+            echo "::notice::$D の出走表が、最新にも日付ごとの保存にもありません。非公開側の履歴から探します"
+            SHAS="$(gh api "repos/REXLab3415/boat-scenario-pro/commits?path=data/race_card_latest.json&per_page=30" --jq '.[].sha' 2>/dev/null || true)"
+            [ -n "$SHAS" ] || { echo "::warning::履歴の一覧を取れませんでした"; return 1; }
+            for SHA in $SHAS; do
+              gh api -H "Accept: application/vnd.github.raw" "repos/REXLab3415/boat-scenario-pro/contents/data/race_card_latest.json?ref=$SHA" > /tmp/card_hist.json 2>/dev/null || continue
+              if python3 - "$D" <<'PY'
+          import json, os, sys
+          d = sys.argv[1]
+          try:
+              c = json.load(open('/tmp/card_hist.json', encoding='utf-8'))
+          except Exception:
+              sys.exit(1)
+          if not c.get(d):
+              sys.exit(1)
+          os.makedirs('cards_saved', exist_ok=True)
+          json.dump({d: c[d]}, open(f'cards_saved/{d}.json', 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+          PY
+              then
+                echo "::notice::$D の出走表を、履歴(コミット ${SHA:0:7})から取り出しました"
+                return 0
+              fi
+            done
+            echo "::warning::履歴の30件を見ましたが、$D の出走表は見つかりませんでした"
+            return 1
+          }
           EVENT="${{ github.event_name }}"
           # 日付が入力されていれば、その日を対象にする(手で動かしたときも、Cloudflareの合図のときも)
           if [ -n "$DATE_INPUT" ]; then
@@ -82,17 +141,28 @@ jobs:
           elif [ "$SAVED_OK" = "true" ] && [ "$SOURCE_INPUT" != "force" ]; then
             # 保存済みの日は、取り直さない(手で動かしたときも、予定の実行も、Cloudflareの合図も)。動画の材料が公開側に無ければ、次の手順で置く
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            if [ "$EVENT" = "workflow_dispatch" ] && [ "$SOURCE_INPUT" != "cloudflare" ]; then RESEND=true; fi
+            if [ "$EVENT" = "workflow_dispatch" ] && [ "$SOURCE_INPUT" != "cloudflare" ] && [ "$SOURCE_INPUT" != "continue" ]; then RESEND=true; fi
             echo "::notice::$TARGET の分は、保存済みです。公式にはアクセスしません(取り直すときだけ、合図の目印に force を入れます)"
           else
+            if [ -n "$TARGET" ] && ! has_card "$TARGET"; then recover_card "$TARGET" || true; fi
             if [ -z "$TARGET" ] || ! has_card "$TARGET"; then
-              echo "::error::$TARGET の出走表は、もう残っていないため、取り直せません(前日の出走表は、7:00の更新で消えます)。何時間も使わないよう、ここで止めます"
+              echo "::error::$TARGET の出走表は、最新にも、日付ごとの保存にも、非公開側の履歴にもありません。取り直せないため、何時間も使わないよう、ここで止めます"
               exit 1
             fi
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
           echo "resend=$RESEND" >> "$GITHUB_OUTPUT"
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+
+      - name: 前の実行が取ったページを戻す(続きから進むため)
+        if: steps.skip.outputs.skip != 'true' && steps.skip.outputs.target != ''
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: run_out/pages
+          key: allrace-pages-${{ steps.skip.outputs.target }}-start
+          restore-keys: |
+            allrace-pages-${{ steps.skip.outputs.target }}-
 
       - name: Pythonをセットアップ
         if: steps.skip.outputs.skip != 'true'
@@ -118,20 +188,26 @@ jobs:
         if: steps.skip.outputs.skip != 'true'
         continue-on-error: true      # 途中で失敗しても、できた分の保存は行う。最後の段で、失敗(赤)にする
         env:
-          DATE_INPUT: ${{ github.event.inputs.date }}
+          TARGET: ${{ steps.skip.outputs.target }}
+          ATTEMPT_IN: ${{ github.event.inputs.attempt }}
+          ALLRACE_DEADLINE_MIN: "60"      # 取得にかけてよい時間。過ぎたら、取ったページを残して、終了コード4で止まる
         run: |
-          DATE_ARG=""
-          if [ -n "$DATE_INPUT" ]; then
-            if ! echo "$DATE_INPUT" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || ! date -d "$DATE_INPUT" +%Y%m%d > /dev/null 2>&1; then
-              echo "::error::日付の形式が正しくありません。2026-10-31 のように入力してください(入力: $DATE_INPUT)。公式にはアクセスしていません"
-              exit 1
-            fi
-            DATE_ARG="$(date -d "$DATE_INPUT" +%Y%m%d)"
-          fi
+          A="${ATTEMPT_IN:-1}"
+          case "$A" in ''|*[!0-9]*) A=1 ;; esac
+          LEFT=$((12 - A)); [ "$LEFT" -lt 0 ] && LEFT=0
+          export ALLRACE_RETRY_LEFT="$LEFT"      # 取れなかったページがあっても、続きを起動できる回数が残っている間は、保存せずに取り直す
+          # 対象の日は、「保存済みか確認」の手順で決めた日をそのまま使う(日付をまたいで遅れて動いても、「今日」にずれない)
+          DATE_ARG="$TARGET"
           rc=0
           python allrace_run.py $DATE_ARG || rc=$?
           if [ "$rc" -eq 3 ]; then
             echo "::notice::まだ全レースが終わっていないため、何も保存せず止まりました。全レース終了後に、もう一度動かしてください。"
+            rm -rf run_out/pages      # 終わっていない時間に取ったページを、続きの実行で使わないため
+            exit 0
+          fi
+          if [ "$rc" -eq 4 ]; then
+            echo "cont=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::時間の上限か、取れなかったページがあったため、何も保存せずに止まりました。取ったページを残して、続きを自動で起動します(${A}回目)"
             exit 0
           fi
           exit $rc
@@ -157,6 +233,42 @@ jobs:
             echo "::warning::git push が断られました。30秒あけて、やり直します($n/5)"
             sleep 30
           done
+
+      - name: 取ったページを残す(続きの実行で使い回す)
+        if: always() && steps.skip.outputs.skip != 'true' && steps.skip.outputs.target != '' && hashFiles('run_out/pages/**') != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: run_out/pages
+          key: allrace-pages-${{ steps.skip.outputs.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: 続きを起動(時間の上限・取れなかったページがあったとき)
+        id: cont
+        if: steps.run.outputs.cont == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ steps.skip.outputs.target }}
+          ATTEMPT_IN: ${{ github.event.inputs.attempt }}
+        run: |
+          A="${ATTEMPT_IN:-1}"
+          case "$A" in ''|*[!0-9]*) A=1 ;; esac
+          if [ "$A" -ge 12 ]; then
+            echo "::error title=続きの上限です::${TARGET}: 12回続けても、保存まで進めませんでした。取ったページは残っています。原因を見る必要があります"
+            exit 1
+          fi
+          # 取れなかったページ(公式の不調)のときは、すぐ続けず、10分あける
+          if [ "$(cat run_out/continue_reason.txt 2>/dev/null)" = "fetchfail" ]; then
+            echo "::notice::公式の不調の可能性があるため、10分あけてから続きを起動します"
+            sleep 600
+          fi
+          n=0
+          until gh workflow run allrace-run-public.yml --repo "$GITHUB_REPOSITORY" --ref main -f date="$(date -d "$TARGET" +%Y-%m-%d)" -f source=continue -f attempt="$((A + 1))"; do
+            n=$((n + 1))
+            if [ "$n" -ge 5 ]; then echo "::error title=続きを起動できません::5回とも失敗しました。見張りが、30分おきに起動し直します"; exit 1; fi
+            echo "::warning::起動に失敗しました。30秒あけて、やり直します($n/5)"
+            sleep 30
+          done
+          echo "::notice::${TARGET} の続き(${A}回目の次)を起動しました"
 
       - name: 動画の材料を、公開側に置いて、動画づくりを起動する(新しく保存したとき。保存済みの日は、公開側に無いときだけ)
         id: send
@@ -225,5 +337,5 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           WORKFLOW_NAME: ${{ github.workflow }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          NOTE: "この実行が失敗しても、翌朝3:00・7:00の毎日の更新が、保存済みの結果から、動画の材料を自動で置き直します。全レース検証そのものが失敗した日は、7:00までなら、3:00の更新が、自動でやり直します。"
+          NOTE: "この実行が失敗しても、見張り(30分おき)が、保存されるまで、自動で起動し直します。取ったページは残っているので、続きから進みます(出走表は日付ごとに残してあり、3:00を過ぎても使えます)。連続3回失敗すると、自動の起動は止まるので、そのときは人の確認が要ります。"
         run: python3 pub/notify_fail.py
