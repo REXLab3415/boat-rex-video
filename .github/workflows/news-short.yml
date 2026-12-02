@@ -110,6 +110,7 @@ jobs:
           BASE_INPUT: ${{ github.event.inputs.base }}
           ALLOW_OLD_DATE: ${{ github.event.inputs.date != '' && '1' || '0' }}
         run: |
+          set -o pipefail
           mkdir -p out
           BASE_ARG="${BASE_INPUT:-https://boat-rex-pro.com/}"
           python build_news_short.py --live --date "$DATE_ARG" --base "$BASE_ARG" --voice "$VOICE_INPUT" --out out 2>&1 | tee out/news_short_log.txt
