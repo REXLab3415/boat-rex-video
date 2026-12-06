@@ -201,10 +201,10 @@ def compute_picks(bsp, ds, races):
 def build_mail(date, nvenue, nimg, nng, subject_title):
     m, dd = date.month, date.day
     body = (
-        f"■ タイトル欄\n{subject_title}\n\n"
-        f"■ 見出し\n解析ツール BOAT REX PRO\n\n"
-        f"■ 小見出し\n{m}月{dd}日 全レース買い目\n\n"
+        f"■ タイトル欄\nボートレース(競艇)専門誌\n\n"
+        f"■ 見出し\n{m}月{dd}日 全レース買い目\n\n"
         f"■ 本文(定型)\n{TEMPLATE}\n\n"
+        f"■ ハッシュタグ\n#競艇#ボートレース#専門誌#予想#買い目\n\n"
         f"■ 画像\n添付の画像{nimg}枚を、すべて保存してください。noteの本文で「+」→「画像」を押し、保存した画像を、ファイル名の番号の順に選んでください。\n\n"
         f"(ここから下は、貼り付け不要)\n開催{nvenue}場 ・ 画像{nimg}枚 ・ 計算できなかったレース {nng}\n"
     )
