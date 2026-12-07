@@ -13,6 +13,7 @@
   5. 出走表サイトの紹介(T)   10:10〜19:00 uploaded/T_site_ig.json か T_site_mail.json が無い → site-post.yml を起動
   6. 紹介ショート(T)        12:10〜19:00 uploaded/T_newsshort.json が無い → news-short.yml を起動
   7. ツール紹介ショート(T)   15:10〜19:30 uploaded/T_toolshort.json が無い → tool-short.yml を起動
+  8. 厳選5Rの展望(T)        3:15〜8:00   uploaded/T_tenbo.json が無い(今日の毎日の更新は成功している) → tenbo.yml を起動(tenbo_enabled.txt が on のときだけ)
 
 二重起動の防止: 動いている・順番待ち・直近20分以内に起動した実行があれば、起動しない。投稿記録がある項目は、何もしない。
 やり直しの上限: 失敗が3回(動画は、成功を挟まずに連続3回。時間切れで続きへ進んだ回は、失敗に数えない)・3回(そのほか)に達した項目は、起動を止めて、メールで知らせる。
@@ -77,6 +78,19 @@ class Env:
                 time.sleep(20)
         print(f"::error title=起動できません::{wf}: {last}")
         return False
+
+
+def tenbo_on():
+    """tenbo_enabled.txt の最初の(# で始まらない)行が on のときだけ、展望の自動の起こし直しをする"""
+    try:
+        with open("tenbo_enabled.txt", encoding="utf-8") as f:
+            for ln in f:
+                v = ln.strip().lower()
+                if v and not v.startswith("#"):
+                    return v == "on"
+    except OSError:
+        pass
+    return False
 
 
 def parse_ts(s):
@@ -200,6 +214,18 @@ def decide(env):
                    ["tool-short.yml"], day0, 3, "tool-short.yml", {"voice": "voicevox"}, False)
         elif not ok:
             pending.append(f"ツール紹介ショート({T})が、まだ投稿されていません(自動のやり直しは上限に達しました)")
+
+    # 8. 厳選5Rの展望(今日分)。自動投稿を有効にしたとき(tenbo_enabled.txt が on)だけ。
+    #    材料は、今日の毎日の更新(3:00・7:00)が成功してから。公開の締め切りは8:00(最初のレースの締切は8:35)。
+    if inwin(3, 15, 8) and tenbo_on():
+        t0 = day0 + timedelta(hours=2, minutes=50)
+        data_ok = any(r.get("conclusion") == "success" and parse_ts(r["createdAt"]) >= t0 for r in env.runs("daily-public.yml"))
+        ok = env.rec(T + "_tenbo") is not None
+        if data_ok:
+            handle("tenbo", f"厳選5Rの展望({T})が、まだ上がっていません", True,
+                   ["tenbo.yml", "daily-public.yml"], day0, 3, "tenbo.yml", {"date": now.strftime("%Y-%m-%d"), "auto": "true"}, ok, consec=True)
+        elif not ok and now >= day0 + timedelta(hours=4, minutes=45):
+            pending.append(f"厳選5Rの展望({T})の材料になる、今日の毎日の更新が、まだ成功していません")
 
     return actions, pending, notes
 
