@@ -28,6 +28,43 @@ BAND_LABEL = "確率(中)〜(低)"
 MIN_DUR = {"opening": 5.0, "list": 5.0, "kekka": 8.0, "tenbo": 7.0, "ending": 5.0}
 BASE_TAGS = ["競艇", "ボートレース", "ボートレース予想", "展望", "厳選5R", "3連単", "買い目", "BOAT REX PRO"]
 MIN_CHAPTER = 10
+TENBO_SPEED = 1.20      # 買い目を読み上げる部分(5レース)だけの速さ(ふだんは1.05。大きいほど速い)
+TENBO_PAUSE = 0.6       # 同じ部分の、点と点の間の無音の長さ(ふだんを1.0とした割合。小さいほど詰まる)
+
+
+class FastVoice(V.Voice):
+    """買い目の読み上げ(fast=True のとき)だけ、速さを上げ、間(ま)を詰める。既存の build_video.py は変えない。
+    合成に渡す計画表(q)を、その場で書き換える。q は口パクの計算にもそのまま使われるので、声と口は、ずれない。"""
+    fast = False
+
+    def _post(self, path, body=None):
+        if self.fast and path.startswith("/synthesis") and isinstance(body, dict):
+            body["speedScale"] = TENBO_SPEED
+            for ap in body.get("accent_phrases", []):
+                pm = ap.get("pause_mora")
+                if pm:
+                    pm["vowel_length"] = pm["vowel_length"] * TENBO_PAUSE
+        return super()._post(path, body)
+
+
+def seg_fractions_fast(voice, segs, fast):
+    """各文の開始位置(0〜1)。fast のときは、間を詰めた長さで数える(買い目が光るタイミングを、声に合わせるため)"""
+    if not fast or voice.mode != "voicevox":
+        return A.seg_fractions(voice, segs)
+    import urllib.parse as _u
+    ds = []
+    for t in segs:
+        q = json.loads(voice._post(f"/audio_query?text={_u.quote(voice._spoken(t))}&speaker={voice.speaker}"))
+        for ap in q["accent_phrases"]:
+            if ap.get("pause_mora"):
+                ap["pause_mora"]["vowel_length"] *= TENBO_PAUSE
+        ds.append(A.q_total(q))
+    tot = sum(ds) or 1.0
+    out, c = [], 0.0
+    for d in ds:
+        out.append(c / tot)
+        c += d
+    return out
 
 
 def prev_date(date):
@@ -118,7 +155,9 @@ def build_script(date, t, kekka, brand_reading):
 def assemble(beats, voice, last_tail=1.4):
     cursor, sr_ref, chunks = 0.0, None, []
     for i, b in enumerate(beats):
+        voice.fast = (b["type"] == "tenbo")
         wav, q = voice.synth(b["text"])
+        voice.fast = False
         a, sr = V.read_wav(wav)
         sr_ref = sr_ref or sr
         assert sr == sr_ref
@@ -131,7 +170,8 @@ def assemble(beats, voice, last_tail=1.4):
         b["start"] = round(cursor, 3)
         chunks.append((cursor + V.LEAD, a))
         if "segs" in b:
-            f = A.seg_fractions(voice, b["segs"])              # 各文の開始位置(0〜1)
+            f = seg_fractions_fast(voice, b["segs"], b["type"] == "tenbo")   # 各文の開始位置(0〜1)
+            voice.fast = False
             times = [round(V.LEAD + alen * x, 3) for x in f]
             if b["type"] == "tenbo":
                 b["pickTimes"] = times[1:]                     # 先頭は「○○ボート、○レース。買い目は、」
@@ -245,7 +285,7 @@ def main():
           (f" / 前日の答え合わせ: {kekka['nhit']}/{kekka['nres']}的中・回収率{kekka['recov']}%" if kekka else " / 前日の答え合わせ: なし"))
 
     beats = build_script(date, t, kekka, args.brand_reading)
-    voice = V.Voice(args.voice, args.voicevox_url, date=date)
+    voice = FastVoice(args.voice, args.voicevox_url, date=date)
     caster = voice.caster
     casters.write_used(args.out, caster, date)
     print(f"[caster] 今日のキャスター={caster['id']}(声: {caster['voice']})")
