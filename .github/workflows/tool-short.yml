@@ -72,13 +72,26 @@ jobs:
           token: ${{ secrets.BOAT_PAT || secrets.BSP_TOKEN }}
           path: tool
 
-      - uses: actions/setup-python@v5
+      - name: 今日の出走表があるかを確認(無ければ失敗にせず、今回は何もしない)
+        id: c
         if: steps.d.outputs.done != 'true'
+        env:
+          D: ${{ steps.d.outputs.date }}
+        run: |
+          if python3 -c "import json,sys; c=json.load(open('tool/data/race_card_latest.json',encoding='utf-8')); sys.exit(0 if c.get('$D') else 1)" 2>/dev/null; then
+            echo "nocard=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "nocard=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${D} の出走表がまだ無いので、今回は何もしません(あとの回か見張り役が動かします)"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.d.outputs.done != 'true' && steps.c.outputs.nocard != 'true'
         with:
           python-version: "3.12"
 
       - name: 必要なものを入れる(ffmpeg・日本語フォント・Playwright)
-        if: steps.d.outputs.done != 'true'
+        if: steps.d.outputs.done != 'true' && steps.c.outputs.nocard != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-cjk
@@ -86,7 +99,7 @@ jobs:
           playwright install --with-deps chromium
 
       - name: VOICEVOXエンジンを起動(Docker)
-        if: steps.d.outputs.done != 'true' && github.event.inputs.voice != 'dummy'
+        if: steps.d.outputs.done != 'true' && steps.c.outputs.nocard != 'true' && github.event.inputs.voice != 'dummy'
         run: |
           docker run -d --name voicevox -p 127.0.0.1:50021:50021 voicevox/voicevox_engine:cpu-latest
           for i in $(seq 1 60); do
@@ -96,7 +109,7 @@ jobs:
           echo "::error::VOICEVOXエンジンが起動しませんでした"; docker logs voicevox || true; exit 1
 
       - name: ツール紹介ショートを作る(本物のデータ)
-        if: steps.d.outputs.done != 'true'
+        if: steps.d.outputs.done != 'true' && steps.c.outputs.nocard != 'true'
         working-directory: pub
         env:
           CASTER_FORCE: ${{ github.event.inputs.caster }}
@@ -109,7 +122,7 @@ jobs:
           python build_tool_short.py --live --date "$DATE_ARG" --tool "$GITHUB_WORKSPACE/tool" --voice "$VOICE_INPUT" --out out 2>&1 | tee out/tool_short_log.txt
 
       - name: 保存(実行ページの下の Artifacts からダウンロード)
-        if: ${{ !cancelled() && steps.d.outputs.done != 'true' }}
+        if: ${{ !cancelled() && steps.d.outputs.done != 'true' && steps.c.outputs.nocard != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: tool-short-${{ steps.d.outputs.date }}
@@ -122,7 +135,7 @@ jobs:
           retention-days: 30
 
       - name: YouTubeに投稿する
-        if: steps.d.outputs.done != 'true' && steps.d.outputs.post == 'true'
+        if: steps.d.outputs.done != 'true' && steps.c.outputs.nocard != 'true' && steps.d.outputs.post == 'true'
         working-directory: pub
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
@@ -137,7 +150,7 @@ jobs:
           python upload_tool_short.py --date "$DATE_ARG" --out out $EXTRA
 
       - name: 投稿の記録を保存(同じ日の二重投稿と、同じ内容の重なりを防ぐ)
-        if: steps.d.outputs.done != 'true' && steps.d.outputs.post == 'true'
+        if: steps.d.outputs.done != 'true' && steps.c.outputs.nocard != 'true' && steps.d.outputs.post == 'true'
         working-directory: pub
         run: |
           if [ -n "$(git status --porcelain uploaded)" ]; then
