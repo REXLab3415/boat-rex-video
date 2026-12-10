@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-news_note.py ― noteに貼る「全レース買い目」(直前情報を読み込む前・1コース先マイ・5つの帯)の画像と文面を作り、メールで送る。
+news_note.py ― noteに貼る「特選レース」の買い目(直前情報を読み込む前・1コース先マイ・5つの帯)の画像と文面を作り、メールで送る。
 
-・買い目は、出走表サイトと同じ計算(非公開側の news_picks.py。画面 boat_scenario_pro.html をそのまま動かす)で出す。
-・出走表は、非公開側に保存された data/race_card_latest.json を使う。公式サイトには、アクセスしない。
-・今日の出走表でないとき(日付が違うとき)は、古い買い目を送らず、失敗で終える。
-・計算できなかったレースは、間違った数字を出さず、画像に「計算できませんでした」と出す。
-・画像は、1場を6レースずつ(1〜6R・7〜12R)の縦長。ZIPにせず、画像(PNG)を1枚ずつ、そのままメールに添付する(保存すると、noteの「+」→「画像」で開くファイルの中に、そのまま並ぶ)。
+・特選レースは、出走表サイト(https://boat-rex-pro.com/)のトップに出ている「イン逃げ鉄板⁇TOP5」の1位。順位は計算し直さず、サイトの表示を読み取る。
+・サイトの日付が出走表の日付になるまで待つ(最長20分)。ならないとき・1位が読めないときは、送らずに失敗で終える。
+・買い目は、出走表サイトと同じ計算(非公開側の news_picks.py)。1位の買い目が計算できないときは、2位に替えず、送らずに失敗で終える。
+・出走表は、非公開側の data/race_card_latest.json を使う。今日の出走表でないときは、古い買い目を送らない。
+・画像(PNG)1枚を、ZIPにせず、そのままメールに添付する。
 ・メールは、Xのメールと同じ仕組み(Gmail・アプリパスワード)。同じ日の二重送信は、uploaded/日付_note_mail.json で防ぐ。
 
 環境変数: MAIL_USER, MAIL_TO, GMAIL_APP_PASSWORD
@@ -16,8 +16,11 @@ import argparse
 import glob
 import json
 import os
+import re
 import smtplib
 import sys
+import time
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from email.header import Header
 from email.mime.image import MIMEImage
@@ -52,7 +55,8 @@ DASH = 10
 CHIP_GAP = 14
 CHIP_W = CELL * 3 + DASH * 2
 LINE_H = CELL + 10
-PER_IMAGE = 6          # 1枚に入れるレース数(標準。--per-image で変えられる)
+SITE = "https://boat-rex-pro.com/"
+WAIT_TRIES, WAIT_SEC = 21, 60      # サイトの反映を待つ回数と間隔(最長20分)
 
 TEMPLATE = (
     "前日に、解析ツール BOAT REX PRO を使用し、攻め筋を1コース先マイを選択した際の買い目です。\n"
@@ -138,9 +142,11 @@ def render_image(path, date, venue, race_nos, picks, fonts):
     # 上の帯
     d.rectangle([0, 0, W, HEAD], fill="#0f2742")
     d.text((MARGIN, 40), "解析ツール BOAT REX PRO", font=fonts.get(32), fill="#ffd54a", anchor="lm")
-    a, b = race_nos[0], race_nos[-1]
-    rng = f"{a}R" if a == b else f"{a}〜{b}R"
-    d.text((MARGIN, 94), f"{date.month}月{date.day}日 {venue} {rng} の買い目", font=fonts.get(52), fill="#ffffff", anchor="lm")
+    title = f"{date.month}月{date.day}日 特選レース {venue} {race_nos[0]}R の買い目"
+    size = 52
+    while size > 30 and text_w(d, title, fonts.get(size)) > W - MARGIN * 2:      # 横幅に収まる大きさにする(途中で改行しない)
+        size -= 2
+    d.text((MARGIN, 94), title, font=fonts.get(size), fill="#ffffff", anchor="lm")
     d.text((MARGIN, 144), "直前情報を読み込む前 ・ 攻め筋は1コース先マイ", font=fonts.get(26, False), fill="#c9d6e8", anchor="lm")
     y = HEAD + 8
     per = chips_per_line()
@@ -198,17 +204,54 @@ def compute_picks(bsp, ds, races):
     return out
 
 
-def build_mail(date, nvenue, nimg, nng, subject_title):
-    m, dd = date.month, date.day
-    body = (
+class NotReady(Exception):
+    pass
+
+
+def parse_top1(html, date):
+    """サイトのトップのHTML → (場名, レース番号)。今日の版でない・1位が読めないときは NotReady"""
+    if f'<span class="vd">{date.month}月{date.day}日版</span>' not in html:
+        raise NotReady(f"サイトが、まだ{date.month}月{date.day}日版になっていません")
+    for block in html.split('<div class="tk">')[1:]:
+        head = re.sub(r"<[^>]+>", "", block.split("</h3>")[0])
+        if not head.startswith("イン逃げ鉄板"):
+            continue
+        m = re.search(r'<span class="rk[^"]*">1</span><span class="w">([^<]+?)ボート(\d{1,2})R</span>', block)
+        if m and m.group(1) in VENUE_CODE:
+            return m.group(1), int(m.group(2))
+        break
+    raise NotReady("サイトの「イン逃げ鉄板⁇TOP5」の1位が読めません")
+
+
+def fetch_site():
+    url = f"{SITE}?note={int(time.time())}"      # 使い回しの古い画面を避ける
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; BoatRexNote/1.0)",
+                                               "Cache-Control": "no-cache", "Accept-Language": "ja"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read().decode("utf-8")
+
+
+def wait_top1(date, fetch=fetch_site, tries=WAIT_TRIES, sec=WAIT_SEC):
+    last = ""
+    for i in range(tries):
+        try:
+            return parse_top1(fetch(), date)
+        except Exception as e:      # 通信の失敗も、待ってやり直す
+            last = str(e) if isinstance(e, NotReady) else f"サイトを開けません({type(e).__name__}: {e})"
+        log(f"[待ち {i + 1}/{tries}] {last}")
+        if i + 1 < tries:
+            time.sleep(sec)
+    raise NotReady(last)
+
+
+def build_mail(date, title):
+    return (
         f"■ タイトル欄\nボートレース(競艇)専門誌\n\n"
-        f"■ 見出し\n{m}月{dd}日 全レース買い目\n\n"
+        f"■ 見出し\n{title}\n\n"
         f"■ 本文(定型)\n{TEMPLATE}\n\n"
         f"■ ハッシュタグ\n#競艇#ボートレース#専門誌#予想#買い目\n\n"
-        f"■ 画像\n添付の画像{nimg}枚を、すべて保存してください。noteの本文で「+」→「画像」を押し、保存した画像を、ファイル名の番号の順に選んでください。\n\n"
-        f"(ここから下は、貼り付け不要)\n開催{nvenue}場 ・ 画像{nimg}枚 ・ 計算できなかったレース {nng}\n"
+        f"■ 画像\n添付の画像1枚を保存して、noteの本文で「+」→「画像」を押して選んでください。\n"
     )
-    return body
 
 
 def send_mail(user, to, pw, subject, body, image_paths):
@@ -234,7 +277,8 @@ def main():
     ap.add_argument("--force", action="store_true", help="送信済みでも・日付が今日でなくても、作って送る")
     ap.add_argument("--no-mail", action="store_true", help="メールを送らない(画像と文面だけ作る)")
     ap.add_argument("--picks-json", default="", help="試験用: 計算の代わりに、この買い目のファイルを使う")
-    ap.add_argument("--per-image", type=int, default=PER_IMAGE, help="1枚の画像に入れるレース数(標準6。noteで縦長が見づらいときは、3や4に)")
+    ap.add_argument("--per-image", type=int, default=0, help="使いません(note-mail.yml の指定を受け付けるためだけ)")
+    ap.add_argument("--site-html", default="", help="試験用: サイトを開く代わりに、このHTMLを使う")
     a = ap.parse_args()
 
     ds, day = load_cards(a.bsp)
@@ -248,52 +292,40 @@ def main():
         log(f"[skip] {ds} は送信済みです({rec})")
         return 0
 
-    races = []
-    for code in sorted(day.keys()):
-        for rno in sorted(day[code].keys(), key=int):
-            races.append({"venue": NAME[code], "race_no": int(rno)})
-    log(f"出走表: {len({r['venue'] for r in races})}場 / {len(races)}レース({ds})")
+    try:
+        if a.site_html:
+            venue, rno = parse_top1(open(a.site_html, encoding="utf-8").read(), date)
+        else:
+            venue, rno = wait_top1(date)
+    except NotReady as e:
+        log(f"::error::{e}。メールは送りません")
+        return 1
+    log(f"特選レース(サイトのイン逃げ鉄板⁇の1位): {venue} {rno}R({ds})")
+    if str(rno) not in day.get(VENUE_CODE[venue], {}):
+        log(f"::error::出走表のデータに {venue} {rno}R がありません。メールは送りません")
+        return 1
 
+    races = [{"venue": venue, "race_no": rno}]
     if a.picks_json:
         raw = json.load(open(a.picks_json, encoding="utf-8"))
         picks = {(k.split("|")[0], int(k.split("|")[1])): v for k, v in raw.items()}
     else:
         picks = compute_picks(a.bsp, ds, races)
-    nok = sum(1 for r in races if picks.get((r["venue"], r["race_no"]), {}).get("ok"))
-    nng = len(races) - nok
-    log(f"買い目: {nok}レース / 計算できなかった {nng}レース")
-    if nok == 0:
-        ex = next((v.get("reason") for v in picks.values() if v.get("reason")), "")
-        log(f"::error::買い目を1レースも計算できませんでした({ex})。メールは送りません")
+    pk = picks.get((venue, rno), {})
+    if not pk.get("ok"):
+        log(f"::error::{venue} {rno}R の買い目を計算できませんでした({pk.get('reason', '')})。メールは送りません")
         return 1
 
     os.makedirs(a.out, exist_ok=True)
     for f in glob.glob(os.path.join(a.out, "*")):
         os.remove(f)
-    fonts = Fonts()
-    files = []
-    venues = sorted({r["venue"] for r in races}, key=lambda v: VENUE_CODE[v])
-    for v in venues:
-        nos = sorted(r["race_no"] for r in races if r["venue"] == v)
-        groups = {}
-        for n in nos:      # 1〜6R・7〜12R(欠けたレースがあっても、レース番号で分ける)
-            groups.setdefault((n - 1) // max(1, a.per_image), []).append(n)
-        for gi in sorted(groups):
-            grp = groups[gi]
-            pk = {n: picks.get((v, n)) for n in grp}
-            name = f"{VENUE_CODE[v]}_{v}_{grp[0]}-{grp[-1]}R.png"
-            p = os.path.join(a.out, name)
-            h = render_image(p, date, v, grp, pk, fonts)
-            files.append(p)
-            log(f"  画像 {name}  高さ {h}px  {os.path.getsize(p) // 1024}KB")
-    zsize = sum(os.path.getsize(p) for p in files)
-    log(f"添付する画像: {len(files)}枚  合計 {zsize / 1024 / 1024:.1f}MB")
-    if zsize > 17 * 1024 * 1024:      # メールは、添付が文字に変えられて約1.4倍になり、Gmailの上限(25MB)に収まらなくなる
-        log(f"::error::画像の合計が大きすぎて({zsize / 1024 / 1024:.1f}MB)メールで送れません")
-        return 1
+    p = os.path.join(a.out, f"{date.month}月{date.day}日_特選レース_{venue}{rno}R.png")
+    h = render_image(p, date, venue, [rno], {rno: pk}, Fonts())
+    files = [p]
+    log(f"  画像 {os.path.basename(p)}  高さ {h}px  {os.path.getsize(p) // 1024}KB")
 
-    title = f"【{date.month}月{date.day}日】全レース買い目|解析ツール BOAT REX PRO"
-    body = build_mail(date, len(venues), len(files), nng, title)
+    title = f"{date.month}月{date.day}日 特選レース {venue} {rno}R の買い目"
+    body = build_mail(date, title)
     with open(os.path.join(a.out, "mail_body.txt"), "w", encoding="utf-8") as f:
         f.write(f"件名: {title}\n\n{body}")
     if a.no_mail:
@@ -317,7 +349,7 @@ def main():
     os.makedirs("uploaded", exist_ok=True)
     jst = datetime.now(JST).strftime("%Y-%m-%d %H:%M JST")
     with open(rec, "w", encoding="utf-8") as f:
-        json.dump({"to": to, "subject": title, "images": len(files), "ng": nng, "at": jst}, f, ensure_ascii=False, indent=1)
+        json.dump({"to": to, "subject": title, "images": len(files), "venue": venue, "race_no": rno, "at": jst}, f, ensure_ascii=False, indent=1)
     log(f"[mail] 送りました: {to}  件名={title}")
     return 0
 
