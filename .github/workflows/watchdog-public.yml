@@ -33,5 +33,6 @@ jobs:
           MAIL_USER: sg34153415@gmail.com
           MAIL_TO: sg34153415@gmail.com
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          BSP_TOKEN: ${{ secrets.BSP_TOKEN }}      # 非公開側の「停止の目印(fetch_stopped.flag)」が、あるかを読むため(読むだけ)
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 watchdog.py

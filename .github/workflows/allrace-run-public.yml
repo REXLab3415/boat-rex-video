@@ -66,7 +66,7 @@ jobs:
         run: |
           # 対象の日は、allrace_run.py と同じ決め方: 保存済みの出走表のうち、今日(日本時間)以前でいちばん新しい日。
           # GitHubの予定の実行は、日付をまたいで遅れることがあるため、「今日」には決め打ちしない。
-          TARGET="$(python3 -c "import json,datetime; t=(datetime.datetime.utcnow()+datetime.timedelta(hours=9)).strftime('%Y%m%d'); c=json.load(open('data/race_card_latest.json',encoding='utf-8')); k=[x for x in c if x<=t and c[x]]; print(max(k) if k else '')" 2>/dev/null || true)"
+          TARGET="$(python3 -c "import json,datetime; t=(datetime.datetime.utcnow()+datetime.timedelta(hours=9)).strftime('%Y%m%d'); c=json.load(open('data/race_card_latest.json',encoding='utf-8')); import glob,os,re; k=[x for x in c if x<t and c[x]]; k+=[os.path.basename(f)[:8] for f in glob.glob('cards_saved/*.json') if re.fullmatch(r'\\d{8}\\.json',os.path.basename(f)) and os.path.basename(f)[:8]<t]; print(max(k) if k else '')" 2>/dev/null || true)"
           # 取り直すには、その日の出走表が要る(7:00の更新で、前日の出走表は消える)。無いのに取り直すと、何時間も使って、何も作れずに終わる
           # 出走表があるか: 最新の出走表(data/race_card_latest.json)か、日付ごとの保存(cards_saved/日付.json)のどちらかに、その日の分があればよい
           has_card() { python3 - "$1" <<'PY'
@@ -123,8 +123,27 @@ jobs:
               exit 1
             fi
           fi
+          # 保存済みと見てよいのは、「答え合わせできたレースが1つ以上」かつ「その日が終わったあと(翌日0:00以降)に保存」したものだけ。
+          # 空の保存や、その日の途中に取った途中経過の保存は、保存済みとは見ずに、取り直す。
+          valid_save() {
+            python3 - "$1" <<'PY'
+          import datetime, json, sys
+          d = sys.argv[1]
+          try:
+              c = json.load(open(f'allrace_out/{d}/check.json', encoding='utf-8'))
+              p = json.load(open(f'allrace_out/{d}/picks.json', encoding='utf-8'))
+              n = c.get('meta', {}).get('races_checked') or 0
+              g = datetime.datetime.fromisoformat(p['generated_at'])
+              end = datetime.datetime.strptime(d, '%Y%m%d').replace(tzinfo=datetime.timezone(datetime.timedelta(hours=9))) + datetime.timedelta(days=1)
+              sys.exit(0 if n > 0 and g >= end else 1)
+          except Exception:
+              sys.exit(1)
+          PY
+          }
           SAVED_OK=false
-          if [ -n "$TARGET" ] && [ -f "allrace_out/$TARGET/check.json" ]; then SAVED_OK=true; fi
+          if [ -n "$TARGET" ] && [ -f "allrace_out/$TARGET/check.json" ]; then
+            if valid_save "$TARGET"; then SAVED_OK=true; else echo "::warning::$TARGET の保存は、結果が0件か、その日の途中の保存です。保存済みとは見ずに、取り直します"; fi
+          fi
           RESEND=false
           if [ "$SOURCE_INPUT" = "resend" ]; then
             # 保存済みの日の、動画の材料だけを置き直す(公式にはアクセスしない)
@@ -171,6 +190,7 @@ jobs:
           python-version: "3.12"
 
       - name: 停止の目印を確認
+        if: steps.skip.outputs.skip != 'true'      # 動画の材料を置き直すだけのときは、公式に触らないので、停止中でも進める
         run: |
           if [ -f fetch_stopped.flag ]; then
             echo "::error::公式サイトからの取得は停止中です(fetch_stopped.flag があります)。公式にはアクセスしません。"
@@ -225,7 +245,7 @@ jobs:
             echo "date=$D" >> "$GITHUB_OUTPUT"
           fi
           # GitHub側の一時的なエラー(fatal error in commit_refs など)で書き込みが断られることがある。最大5回、30秒あけてやり直す
-          push_once() { git pull --rebase origin main || true; git push; }
+          push_once() { git pull --rebase --autostash origin main || git rebase --abort 2>/dev/null || true; git push; }
           n=0
           until push_once; do
             n=$((n+1))
@@ -283,7 +303,7 @@ jobs:
           D="${SAVED:-$TARGET}"
           # GitHub側の一時的なエラーで、書き込みや起動が断られることがある。最大5回、30秒あけてやり直す
           retry() { n=0; until "$@"; do n=$((n+1)); if [ "$n" -ge 5 ]; then return 1; fi; echo "::warning::失敗しました。30秒あけて、やり直します($n/5)"; sleep 30; done; }
-          push_once() { git pull --rebase origin main || true; git push; }
+          push_once() { git pull --rebase --autostash origin main || git rebase --abort 2>/dev/null || true; git push; }
           start_video() { gh workflow run video.yml --repo REXLab3415/boat-rex-video --ref main -f date="$(date -d "$D" +%Y-%m-%d)"; }
           if [ -n "$RESEND" ] && [ -f "pub/uploaded/$D.json" ]; then
             echo "::notice::${D} の動画は、すでに上がっています(uploaded/$D.json)。動画づくりは起動しません"

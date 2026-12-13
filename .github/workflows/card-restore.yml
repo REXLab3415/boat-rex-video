@@ -152,7 +152,7 @@ jobs:
           fi
           git commit -m "出走表を足す(過去日): $D"
           # GitHub側の一時的なエラーで書き込みが断られることがある。最大5回、30秒あけてやり直す
-          push_once() { git pull --rebase origin main || true; git push; }
+          push_once() { git pull --rebase --autostash origin main || git rebase --abort 2>/dev/null || true; git push; }
           n=0
           until push_once; do
             n=$((n+1))

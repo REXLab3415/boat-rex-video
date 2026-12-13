@@ -40,8 +40,24 @@ jobs:
         run: |
           D="$(TZ=Asia/Tokyo date -d yesterday +%Y%m%d)"
           echo "d=$D" >> "$GITHUB_OUTPUT"
-          if [ -f "allrace_out/$D/check.json" ]; then echo "saved=yes" >> "$GITHUB_OUTPUT"; else echo "saved=no" >> "$GITHUB_OUTPUT"; fi
-          if python3 -c "import json,sys; c=json.load(open('data/race_card_latest.json',encoding='utf-8')); sys.exit(0 if c.get('$D') else 1)" 2>/dev/null; then echo "card=yes" >> "$GITHUB_OUTPUT"; else echo "card=no" >> "$GITHUB_OUTPUT"; fi
+          # 保存済みと見てよいのは、答え合わせできたレースが1つ以上あり、その日が終わったあと(翌日0:00以降)に保存したものだけ
+          valid_save() {
+            python3 - "$1" <<'PY'
+          import datetime, json, sys
+          d = sys.argv[1]
+          try:
+              c = json.load(open(f'allrace_out/{d}/check.json', encoding='utf-8'))
+              p = json.load(open(f'allrace_out/{d}/picks.json', encoding='utf-8'))
+              n = c.get('meta', {}).get('races_checked') or 0
+              g = datetime.datetime.fromisoformat(p['generated_at'])
+              end = datetime.datetime.strptime(d, '%Y%m%d').replace(tzinfo=datetime.timezone(datetime.timedelta(hours=9))) + datetime.timedelta(days=1)
+              sys.exit(0 if n > 0 and g >= end else 1)
+          except Exception:
+              sys.exit(1)
+          PY
+          }
+          if [ -f "allrace_out/$D/check.json" ] && valid_save "$D"; then echo "saved=yes" >> "$GITHUB_OUTPUT"; else echo "saved=no" >> "$GITHUB_OUTPUT"; fi
+          if python3 -c "import json,sys; c=json.load(open('data/race_card_latest.json',encoding='utf-8')); sys.exit(0 if c.get('$D') else 1)" 2>/dev/null || [ -f "cards_saved/$D.json" ]; then echo "card=yes" >> "$GITHUB_OUTPUT"; else echo "card=no" >> "$GITHUB_OUTPUT"; fi
 
       # 出走表(data/race_card_latest.json)は、今日の1日分しか入らない。日本時間3:00の更新で、前日の分が消える。
       # 全レース検証の取り直しには、その日の出走表が要るので、更新の前に、日付ごとに残しておく(cards_saved/日付.json。直近14日分)。
@@ -117,7 +133,7 @@ jobs:
           git diff --quiet --cached || git commit -m "daily data update: $(date -u +'%Y-%m-%d')"
           # 全レース検証の保存(allrace_out)と、書き込みがぶつかって断られることがある。最大5回、30秒あけてやり直す
           n=0
-          until { git pull --rebase origin main || true; git push; }; do
+          until { git pull --rebase --autostash origin main || git rebase --abort 2>/dev/null || true; git push; }; do
             n=$((n + 1))
             if [ "$n" -ge 5 ]; then echo "::error title=書き込めませんでした::5回やり直しても、git push が通りませんでした"; exit 1; fi
             echo "::warning::git push が断られました。30秒あけて、やり直します($n/5)"
@@ -204,7 +220,7 @@ jobs:
           if [ -f data/race_card_latest.json ]; then git add data/race_card_latest.json; fi
           git diff --quiet --cached || git commit -m "全場の出走表の材料: $(date -u +'%Y-%m-%d')"
           n=0
-          until { git pull --rebase origin main || true; git push; }; do
+          until { git pull --rebase --autostash origin main || git rebase --abort 2>/dev/null || true; git push; }; do
             n=$((n + 1))
             if [ "$n" -ge 5 ]; then echo "::error title=書き込めませんでした::5回やり直しても、git push が通りませんでした"; exit 1; fi
             echo "::warning::git push が断られました。30秒あけて、やり直します($n/5)"
@@ -246,7 +262,7 @@ jobs:
         run: |
           # GitHub側の一時的なエラーで、書き込みや起動が断られることがある。最大5回、30秒あけてやり直す
           retry() { n=0; until "$@"; do n=$((n+1)); if [ "$n" -ge 5 ]; then return 1; fi; echo "::warning::失敗しました。30秒あけて、やり直します($n/5)"; sleep 30; done; }
-          push_once() { git pull --rebase origin main || true; git push; }
+          push_once() { git pull --rebase --autostash origin main || git rebase --abort 2>/dev/null || true; git push; }
           start_video() { gh workflow run video.yml --repo REXLab3415/boat-rex-video --ref main -f date="$(date -d "$D" +%Y-%m-%d)"; }
           start_check() { gh workflow run allrace-run-public.yml --repo REXLab3415/boat-rex-video --ref main -f source=cloudflare -f date="$(date -d "$D" +%Y-%m-%d)"; }
           if [ "$SAVED" != "yes" ]; then

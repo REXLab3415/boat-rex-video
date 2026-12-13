@@ -166,7 +166,7 @@ jobs:
             echo "::notice::保存する内容はありません"
           else
             git commit -q -m "live: $(date -u +'%Y-%m-%d %H:%M')"
-            git pull --rebase origin main || true
+            git pull --rebase --autostash origin main || git rebase --abort 2>/dev/null || true
             git push
           fi
 
