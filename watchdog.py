@@ -61,6 +61,24 @@ class Env:
         self._runs[wf] = json.loads(out.stdout or "[]")
         return self._runs[wf]
 
+    def stopped(self):
+        """公式サイトに拒否されて、取得が停止中か。停止の目印(非公開側 boat-scenario-pro の fetch_stopped.flag)の中身を返す。無ければ None。
+        読めないとき(鍵が無い・通信の失敗)も None(見張りは、止めない)"""
+        tok = os.environ.get("BSP_TOKEN", "")
+        if not tok:
+            return None
+        e = dict(os.environ)
+        e["GH_TOKEN"] = tok
+        out = subprocess.run(["gh", "api", "repos/REXLab3415/boat-scenario-pro/contents/fetch_stopped.flag", "--jq", ".content"],
+                             capture_output=True, text=True, env=e)
+        if out.returncode != 0:
+            return None
+        import base64
+        try:
+            return base64.b64decode(out.stdout.strip()).decode("utf-8", "replace") or "(中身なし)"
+        except Exception:
+            return "(読み取れません)"
+
     def dispatch(self, wf, inputs):
         cmd = ["gh", "workflow", "run", wf, "--repo", REPO, "--ref", "main"]
         for k, v in inputs.items():
@@ -136,6 +154,11 @@ def decide(env):
         return sum(1 for r in env.runs(wf) if r.get("event") == "workflow_dispatch" and parse_ts(r["createdAt"]) >= since)
 
     actions, pending, notes = [], [], []
+    stop_text = env.stopped() if hasattr(env, "stopped") else None
+    if stop_text:
+        first = " ".join(stop_text.split())[:140]
+        pending.append(f"公式サイトから拒否されて、取得が停止中です(目印の中身: {first})。自動では再開しません。原因を見てから、非公開側の fetch_stopped.flag を消して再開します")
+        notes.append("停止の目印があるため、公式に触れる項目(毎日の更新・全レース検証の取り直し)は、自動では起こしません")
 
     def handle(key, label, report, wfs, since, limit, wf, inputs, ok, consec=False):
         """ok=True なら終わっている。wfs=動いていたら待つ実行、wf=起こす実行。consec=True なら、失敗の数え方を「連続した失敗」にする"""
@@ -155,13 +178,13 @@ def decide(env):
         actions.append((key, wf, inputs))
 
     # 1. 答え合わせ動画(前日分)
-    if inwin(0, 10, 19):
+    if inwin(0, 10, 19) and not stop_text:
         handle("video", f"答え合わせ動画({D})が、まだ上がっていません", True,
                ["allrace-run-public.yml", "video.yml"], day0, 3,
                "allrace-run-public.yml", {"date": Dd}, env.rec(D) is not None, consec=True)
 
     # 2. 出走表サイトの更新(今日の毎日の更新が、成功したか)
-    if inwin(7, 10, 19):
+    if inwin(7, 10, 19) and not stop_text:
         t0 = day0 + timedelta(hours=6, minutes=50)
         ok = any(r.get("conclusion") == "success" and parse_ts(r["createdAt"]) >= t0 for r in env.runs("daily-public.yml"))
         handle("daily", f"出走表サイトの毎日の更新({T})が、まだ成功していません", True,
@@ -227,12 +250,15 @@ def decide(env):
         elif not ok and now >= day0 + timedelta(hours=4, minutes=45):
             pending.append(f"厳選5Rの展望({T})の材料になる、今日の毎日の更新が、まだ成功していません")
 
-    return actions, pending, notes
+    return actions, pending, notes, bool(stop_text)
 
 
-def want_mail(now, pending):
-    """7時台・12時台・19時台の最初の回(分が10〜40のとき)だけ、まだ終わっていない項目があれば、メールを送る"""
-    return bool(pending) and now.hour in (7, 12, 19) and 10 <= now.minute < 40
+def want_mail(now, pending, stopped=False):
+    """7時台・12時台・19時台の最初の回(分が10〜40のとき)だけ、まだ終わっていない項目があれば、メールを送る。
+    公式の拒否で停止中のときは、3時台・5時台にも送る(3:00の更新が動かなかったことを、早く知らせるため)"""
+    if not pending or not (10 <= now.minute < 40):
+        return False
+    return now.hour in (7, 12, 19) or (stopped and now.hour in (3, 5))
 
 
 def send_mail(pending):
@@ -246,7 +272,7 @@ def main():
     env = Env()
     print(f"見張り: 日本時間 {env.now.strftime('%Y-%m-%d %H:%M')}")
     try:
-        actions, pending, notes = decide(env)
+        actions, pending, notes, stopped = decide(env)
     except Exception as e:
         print(f"::error title=見張りが判断できません::{type(e).__name__}: {str(e)[:200]}")
         return 1
@@ -261,7 +287,7 @@ def main():
         print("::notice::起動するものは、ありません")
     for p in pending:
         print("::notice::未完了: " + p)
-    if want_mail(env.now, pending):
+    if want_mail(env.now, pending, stopped):
         send_mail(pending)
     return 1 if bad else 0
 

@@ -42,6 +42,8 @@ def pick_live(tool_dir, ymd, seed, log=print, max_venues=8):
             if not html:
                 tried.append(f"{v}:結果一覧が取れません"); continue
             done = R.parse_resultlist(html)
+            if not done:      # 結果一覧から、終わったレースが1つも読めないとき: 原因を調べるため、ページの状態を記録に残す
+                log(f"::warning title=結果一覧から終わったレースを読めません::{v}: {len(html)}文字 / 冒頭: {R.strip(html)[:160]}")
             races = day[jcd]
             nxt = [n for n in range(1, 13) if n not in done and str(n) in races]
             if not nxt:
@@ -50,6 +52,9 @@ def pick_live(tool_dir, ymd, seed, log=print, max_venues=8):
             bh = R.fetch_text(f"{R.BASE}beforeinfo?rno={n}&jcd={jcd}&hd={ymd}", f"{ymd}_{jcd}_{n:02d}_beforeinfo.html")
             b = R.parse_before(bh) if bh else {"ok": False, "error": "取得できません"}
             if not b.get("ok"):
+                if bh:      # 直前情報が読めないとき: 表の付近の文字を記録に残す(原因を調べるため。公開ページの内容だけ)
+                    i = bh.find("チルト")
+                    log(f"::warning title=直前情報を読めません::{v}{n}R: {len(bh)}文字 / 表の付近: {R.strip(bh[max(0, i - 200): i + 900])[:300] if i >= 0 else '(チルトの文字なし) ' + R.strip(bh)[:200]}")
                 tried.append(f"{v}{n}R:直前情報が使えません({b.get('error')})"); continue
             oh = R.fetch_text(f"{R.BASE}odds3t?rno={n}&jcd={jcd}&hd={ymd}", f"{ymd}_{jcd}_{n:02d}_odds3t.html")
             o = R.parse_odds(oh) if oh else {"ok": False, "error": "取得できません"}
