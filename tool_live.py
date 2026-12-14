@@ -5,7 +5,7 @@
         そのレースの直前情報(展示タイム)とオッズが、2つとも読み取れたら採用。読み取れない場は飛ばして、次の場へ(最大8場)。
 取れなかったら None を返す(仮の値で埋めない)。
 """
-import json, os, random, sys
+import json, os, random, re, sys
 from datetime import datetime, timedelta, timezone
 
 LIVE_DIR8_ORDER = None
@@ -15,7 +15,7 @@ def jst_ymd():
     return datetime.now(timezone(timedelta(hours=9))).strftime("%Y%m%d")
 
 
-def pick_live(tool_dir, ymd, seed, log=print, max_venues=8):
+def pick_live(tool_dir, ymd, seed, log=print, max_venues=12):
     tool_dir = os.path.abspath(tool_dir)
     old = os.getcwd()
     os.chdir(tool_dir)
@@ -51,6 +51,11 @@ def pick_live(tool_dir, ymd, seed, log=print, max_venues=8):
             n = nxt[0]
             bh = R.fetch_text(f"{R.BASE}beforeinfo?rno={n}&jcd={jcd}&hd={ymd}", f"{ymd}_{jcd}_{n:02d}_beforeinfo.html")
             b = R.parse_before(bh) if bh else {"ok": False, "error": "取得できません"}
+            if bh and not b.get("ok") and "表の形が" in str(b.get("error")):
+                # 体重の欄(○○.○kg)が、ページのどこにも無い=まだ展示前で、表が空。形が変わったのではない(読み取りの側が、この場合も同じ文言を出す)
+                _i = bh.find("チルト")
+                if not re.search(r"\d{2}(?:\.\d)?\s*kg", bh[max(0, _i - 4000): _i + 8000] if _i >= 0 else bh):
+                    b = {"ok": False, "error": "まだ公開前です(体重・展示タイムが、まだ出ていません)"}
             if not b.get("ok"):
                 if bh:      # 直前情報が読めないとき: 表の付近の文字を記録に残す(原因を調べるため。公開ページの内容だけ)
                     i = bh.find("チルト")
