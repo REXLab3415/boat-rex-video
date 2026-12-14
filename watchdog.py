@@ -13,10 +13,11 @@
   5. 出走表サイトの紹介(T)   10:10〜19:00 uploaded/T_site_ig.json か T_site_mail.json が無い → site-post.yml を起動
   6. 紹介ショート(T)        12:10〜19:00 uploaded/T_newsshort.json が無い → news-short.yml を起動
   7. ツール紹介ショート(T)   15:10〜19:30 uploaded/T_toolshort.json が無い → tool-short.yml を起動
+  9. 買い目の画像メール(T)   7:10〜19:00  uploaded/T_note_mail.json が無い → note-mail.yml を起動(毎日の更新のあとの自動の回が、動かなかったときの保険)
   8. 厳選5Rの展望(T)        3:15〜8:00   uploaded/T_tenbo.json が無い(今日の毎日の更新は成功している) → tenbo.yml を起動(tenbo_enabled.txt が on のときだけ)
 
 二重起動の防止: 動いている・順番待ち・直近20分以内に起動した実行があれば、起動しない。投稿記録がある項目は、何もしない。
-やり直しの上限: 失敗が12回(動画は、成功を挟まずに連続12回。時間切れで続きへ進んだ回は、失敗に数えない。毎時1回ずつ起こすので、1日では実質止まらない)に達した項目は、起動を止めて、メールで知らせる。
+やり直しの上限: 失敗が12回(動画は、成功を挟まずに連続12回。時間切れで続きへ進んだ回は、失敗に数えない。起こし直す間隔は、失敗が重なるほど20→40→80→120分と広げて、12回が1日に散らばるようにする)に達した項目は、起動を止めて、メールで知らせる。
 メール: 日本時間 7時台・12時台・19時台の最初の回に、まだ終わっていない主な項目を、1通にまとめて送る(Xのメールは含めない)。
 """
 import json
@@ -179,15 +180,25 @@ def decide(env):
         return sum(1 for r in env.runs(wf) if r.get("event") == "workflow_dispatch" and parse_ts(r["createdAt"]) >= since)
 
     actions, pending, notes = [], [], []
-    stop_text = env.stopped() if hasattr(env, "stopped") else None
+    resumed_now = False
+    try:
+        stop_text = env.stopped() if hasattr(env, "stopped") else None
+    except Exception as e:      # 停止の目印の確認が壊れても、見張り全体は止めない
+        print(f"::warning::停止の目印を確認できませんでした: {type(e).__name__}")
+        stop_text = None
     if stop_text:
         # 停止の目印が付いてからの経過で、2・6・12・24・48時間後の見張りの回だけ、公式に1回だけ確認する(礼儀として、間をあける)。
         # 通常に読めたら、目印を消して再開する。まだ拒否されるなら、そのまま止めて、メールで知らせる
         age = flag_age_hours(stop_text, now)
         if age is not None and any(h <= age < h + 1 for h in (2, 6, 12, 24, 48)) and hasattr(env, "resume_probe"):
-            if env.resume_probe():
+            try:
+                resumed = env.resume_probe()
+            except Exception:
+                resumed = False
+            if resumed:
                 notes.append(f"公式サイトに、確認の1回のアクセスができたので、停止の目印を消して再開しました(目印から約{age:.0f}時間後)")
                 stop_text = None
+                resumed_now = True
             else:
                 notes.append(f"目印から約{age:.0f}時間後に、公式サイトを1回確認しましたが、まだ読めないため、停止を続けます")
     if stop_text:
@@ -210,6 +221,13 @@ def decide(env):
             if report:
                 pending[-1] += "(自動のやり直しは上限に達しました。人の確認が要ります)"
             return
+        starts = [parse_ts(r["createdAt"]) for r in env.runs(wf)]
+        if starts:
+            gap = min(20 * 2 ** n, 120)      # 失敗0回=20分・1回=40分・2回=80分・3回以上=120分
+            since_last = (now - max(starts)).total_seconds() / 60
+            if since_last < gap:
+                notes.append(f"{key}: 前の起動から{since_last:.0f}分。失敗{n}回のため、{gap}分あけてから、やり直します")
+                return
         actions.append((key, wf, inputs))
 
     # 1. 答え合わせ動画(前日分)
@@ -255,6 +273,15 @@ def decide(env):
         elif not ok:
             pending.append(f"出走表サイトの紹介({T})が、まだ投稿されていません(自動のやり直しは上限に達しました)")
 
+    # 9. 買い目の画像メール(今日分。noteに貼る用)。毎日の更新が成功したあとに自動で動くが、その回が動かなかった・失敗したときに、起こし直す
+    if inwin(7, 10, 19):
+        ok = env.rec(T + "_note_mail") is not None
+        if not ok and manual_starts("note-mail.yml", day0) < 12:
+            handle("notemail", f"買い目の画像メール({T})が、まだ送られていません", True,
+                   ["note-mail.yml"], day0, 12, "note-mail.yml", {}, False)
+        elif not ok:
+            pending.append(f"買い目の画像メール({T})が、まだ送られていません(自動のやり直しは上限に達しました)")
+
     # 6. 紹介ショート(今日分)
     if inwin(12, 10, 19):
         ok = env.rec(T + "_newsshort") is not None
@@ -285,6 +312,9 @@ def decide(env):
         elif not ok and now >= day0 + timedelta(hours=4, minutes=45):
             pending.append(f"厳選5Rの展望({T})の材料になる、今日の毎日の更新が、まだ成功していません")
 
+    # 公式の停止中にも、毎日の更新は「緑」で終わる(今ある分を公開するだけ)。再開した直後は、その緑を理由に飛ばさず、必ず1回、取り直して更新する
+    if resumed_now and not busy("daily-public.yml") and not any(a[0] == "daily" for a in actions):
+        actions.append(("daily", "daily-public.yml", {}))
     return actions, pending, notes, bool(stop_text)
 
 
@@ -319,6 +349,10 @@ def main():
         actions, pending, notes, stopped = decide(env)
     except Exception as e:
         print(f"::error title=見張りが判断できません::{type(e).__name__}: {str(e)[:200]}")
+        try:
+            send_mail([f"見張り自身が壊れています({type(e).__name__}: {str(e)[:120]})。更新・投稿の起こし直しが、止まっています"])
+        except Exception:
+            pass
         return 1
     for n in notes:
         print("::notice::" + n)
