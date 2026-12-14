@@ -16,7 +16,7 @@
   8. 厳選5Rの展望(T)        3:15〜8:00   uploaded/T_tenbo.json が無い(今日の毎日の更新は成功している) → tenbo.yml を起動(tenbo_enabled.txt が on のときだけ)
 
 二重起動の防止: 動いている・順番待ち・直近20分以内に起動した実行があれば、起動しない。投稿記録がある項目は、何もしない。
-やり直しの上限: 失敗が3回(動画は、成功を挟まずに連続3回。時間切れで続きへ進んだ回は、失敗に数えない)・3回(そのほか)に達した項目は、起動を止めて、メールで知らせる。
+やり直しの上限: 失敗が12回(動画は、成功を挟まずに連続12回。時間切れで続きへ進んだ回は、失敗に数えない。毎時1回ずつ起こすので、1日では実質止まらない)に達した項目は、起動を止めて、メールで知らせる。
 メール: 日本時間 7時台・12時台・19時台の最初の回に、まだ終わっていない主な項目を、1通にまとめて送る(Xのメールは含めない)。
 """
 import json
@@ -78,6 +78,31 @@ class Env:
             return base64.b64decode(out.stdout.strip()).decode("utf-8", "replace") or "(中身なし)"
         except Exception:
             return "(読み取れません)"
+
+    def resume_probe(self):
+        """公式サイトを、礼儀正しい名乗り(連絡先つき)で1回だけ開く。200なら、停止の目印を消して True。拒否・失敗なら False(目印はそのまま)"""
+        import urllib.request
+        tok = os.environ.get("BSP_TOKEN", "")
+        if not tok:
+            return False
+        url = "https://www.boatrace.jp/owpc/pc/race/index?hd=" + self.now.astimezone(JST).strftime("%Y%m%d") + "&jcd=02"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "BoatRexPro/1.0 (+mailto:sg34153415@gmail.com)"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                if r.status != 200:
+                    return False
+        except Exception:
+            return False
+        e = dict(os.environ)
+        e["GH_TOKEN"] = tok
+        sha = subprocess.run(["gh", "api", "repos/REXLab3415/boat-scenario-pro/contents/fetch_stopped.flag", "--jq", ".sha"],
+                             capture_output=True, text=True, env=e)
+        if sha.returncode != 0 or not sha.stdout.strip():
+            return False
+        d = subprocess.run(["gh", "api", "-X", "DELETE", "repos/REXLab3415/boat-scenario-pro/contents/fetch_stopped.flag",
+                            "-f", "message=見張り: 公式サイトを1回確認でき、停止の目印を消して再開", "-f", f"sha={sha.stdout.strip()}"],
+                           capture_output=True, text=True, env=e)
+        return d.returncode == 0
 
     def dispatch(self, wf, inputs):
         cmd = ["gh", "workflow", "run", wf, "--repo", REPO, "--ref", "main"]
@@ -156,9 +181,19 @@ def decide(env):
     actions, pending, notes = [], [], []
     stop_text = env.stopped() if hasattr(env, "stopped") else None
     if stop_text:
+        # 停止の目印が付いてからの経過で、2・6・12・24・48時間後の見張りの回だけ、公式に1回だけ確認する(礼儀として、間をあける)。
+        # 通常に読めたら、目印を消して再開する。まだ拒否されるなら、そのまま止めて、メールで知らせる
+        age = flag_age_hours(stop_text, now)
+        if age is not None and any(h <= age < h + 1 for h in (2, 6, 12, 24, 48)) and hasattr(env, "resume_probe"):
+            if env.resume_probe():
+                notes.append(f"公式サイトに、確認の1回のアクセスができたので、停止の目印を消して再開しました(目印から約{age:.0f}時間後)")
+                stop_text = None
+            else:
+                notes.append(f"目印から約{age:.0f}時間後に、公式サイトを1回確認しましたが、まだ読めないため、停止を続けます")
+    if stop_text:
         first = " ".join(stop_text.split())[:140]
-        pending.append(f"公式サイトから拒否されて、取得が停止中です(目印の中身: {first})。自動では再開しません。原因を見てから、非公開側の fetch_stopped.flag を消して再開します")
-        notes.append("停止の目印があるため、公式に触れる項目(毎日の更新・全レース検証の取り直し)は、自動では起こしません")
+        pending.append(f"公式サイトから拒否されて、取得が停止中です(目印の中身: {first})。2・6・12・24・48時間後に、1回だけ確認して、読めれば自動で再開します")
+        notes.append("停止の目印があるため、公式に触れる項目(毎日の更新・全レース検証の取り直し)は、再開するまで起こしません")
 
     def handle(key, label, report, wfs, since, limit, wf, inputs, ok, consec=False):
         """ok=True なら終わっている。wfs=動いていたら待つ実行、wf=起こす実行。consec=True なら、失敗の数え方を「連続した失敗」にする"""
@@ -180,7 +215,7 @@ def decide(env):
     # 1. 答え合わせ動画(前日分)
     if inwin(0, 10, 19) and not stop_text:
         handle("video", f"答え合わせ動画({D})が、まだ上がっていません", True,
-               ["allrace-run-public.yml", "video.yml"], day0, 3,
+               ["allrace-run-public.yml", "video.yml"], day0, 12,
                "allrace-run-public.yml", {"date": Dd}, env.rec(D) is not None, consec=True)
 
     # 2. 出走表サイトの更新(今日の毎日の更新が、成功したか)
@@ -188,19 +223,19 @@ def decide(env):
         t0 = day0 + timedelta(hours=6, minutes=50)
         ok = any(r.get("conclusion") == "success" and parse_ts(r["createdAt"]) >= t0 for r in env.runs("daily-public.yml"))
         handle("daily", f"出走表サイトの毎日の更新({T})が、まだ成功していません", True,
-               ["daily-public.yml", "allrace-run-public.yml"], t0, 4, "daily-public.yml", {}, ok)
+               ["daily-public.yml", "allrace-run-public.yml"], t0, 12, "daily-public.yml", {}, ok)
 
     # 2b. 答え合わせショート(前日分。横動画は上がっているのに、ショートだけ無いとき)
     if inwin(0, 40, 19) and env.rec(D) is not None:
         handle("short", f"答え合わせショート({D})が、まだ上がっていません", True,
-               ["short.yml", "video.yml"], day0, 3, "short.yml", {"date": Dd, "voice": "voicevox"},
+               ["short.yml", "video.yml"], day0, 12, "short.yml", {"date": Dd, "voice": "voicevox"},
                env.rec(D + "_short") is not None)
 
     # 3. Instagram(前日分。ショートができているときだけ)
     if inwin(6, 10, 20) and env.rec(D + "_short") is not None:
         ok = env.rec(D + "_ig") is not None and env.rec(D + "_ig_thumb") is not None
         handle("ig", f"Instagram({D}分)が、まだ投稿されていません", True,
-               ["instagram-reel.yml", "video.yml"], day0, 3, "instagram-reel.yml", {"mode": "post", "date": Dd}, ok)
+               ["instagram-reel.yml", "video.yml"], day0, 12, "instagram-reel.yml", {"mode": "post", "date": Dd}, ok)
 
     # 4. Xの投稿文メール(前日分。動画の公開から10分たってから)
     if inwin(6, 10, 12):
@@ -208,33 +243,33 @@ def decide(env):
         ready = v is not None
         if ready and v.get("publishAt"):
             ready = now >= parse_ts(v["publishAt"]) + timedelta(minutes=10)
-        if ready and env.rec(D + "_mail") is None and manual_starts("x-mail.yml", day0) < 3:
-            handle("xmail", "Xの投稿文メール", False, ["x-mail.yml"], day0, 3, "x-mail.yml", {"date": Dd}, False)
+        if ready and env.rec(D + "_mail") is None and manual_starts("x-mail.yml", day0) < 12:
+            handle("xmail", "Xの投稿文メール", False, ["x-mail.yml"], day0, 12, "x-mail.yml", {"date": Dd}, False)
 
     # 5. 出走表サイトの紹介(今日分)
     if inwin(10, 10, 19):
         ok = env.rec(T + "_site_ig") is not None and env.rec(T + "_site_mail") is not None
-        if not ok and manual_starts("site-post.yml", day0) < 3:
+        if not ok and manual_starts("site-post.yml", day0) < 12:
             handle("sitepost", f"出走表サイトの紹介({T})が、まだ投稿されていません", True,
-                   ["site-post.yml"], day0, 3, "site-post.yml", {}, False)
+                   ["site-post.yml"], day0, 12, "site-post.yml", {}, False)
         elif not ok:
             pending.append(f"出走表サイトの紹介({T})が、まだ投稿されていません(自動のやり直しは上限に達しました)")
 
     # 6. 紹介ショート(今日分)
     if inwin(12, 10, 19):
         ok = env.rec(T + "_newsshort") is not None
-        if not ok and manual_starts("news-short.yml", day0) < 3:
+        if not ok and manual_starts("news-short.yml", day0) < 12:
             handle("newsshort", f"出走表サイト紹介ショート({T})が、まだ投稿されていません", True,
-                   ["news-short.yml"], day0, 3, "news-short.yml", {"voice": "voicevox"}, False)
+                   ["news-short.yml"], day0, 12, "news-short.yml", {"voice": "voicevox"}, False)
         elif not ok:
             pending.append(f"出走表サイト紹介ショート({T})が、まだ投稿されていません(自動のやり直しは上限に達しました)")
 
     # 7. ツール紹介ショート(今日分)
     if inwin(15, 10, 19, 30):
         ok = env.rec(T + "_toolshort") is not None
-        if not ok and manual_starts("tool-short.yml", day0) < 3:
+        if not ok and manual_starts("tool-short.yml", day0) < 12:
             handle("toolshort", f"ツール紹介ショート({T})が、まだ投稿されていません", True,
-                   ["tool-short.yml"], day0, 3, "tool-short.yml", {"voice": "voicevox"}, False)
+                   ["tool-short.yml"], day0, 12, "tool-short.yml", {"voice": "voicevox"}, False)
         elif not ok:
             pending.append(f"ツール紹介ショート({T})が、まだ投稿されていません(自動のやり直しは上限に達しました)")
 
@@ -246,11 +281,20 @@ def decide(env):
         ok = env.rec(T + "_tenbo") is not None
         if data_ok:
             handle("tenbo", f"厳選5Rの展望({T})が、まだ上がっていません", True,
-                   ["tenbo.yml", "daily-public.yml"], day0, 3, "tenbo.yml", {"date": now.strftime("%Y-%m-%d"), "auto": "true"}, ok, consec=True)
+                   ["tenbo.yml", "daily-public.yml"], day0, 12, "tenbo.yml", {"date": now.strftime("%Y-%m-%d"), "auto": "true"}, ok, consec=True)
         elif not ok and now >= day0 + timedelta(hours=4, minutes=45):
             pending.append(f"厳選5Rの展望({T})の材料になる、今日の毎日の更新が、まだ成功していません")
 
     return actions, pending, notes, bool(stop_text)
+
+
+def flag_age_hours(text, now):
+    """停止の目印の1行目(例: 2026-12-13 05:00:00 UTC)から、いままでの時間(時間)。読めなければ None"""
+    try:
+        t = datetime.strptime(text.strip().splitlines()[0].replace(" UTC", ""), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        return (now - t).total_seconds() / 3600
+    except Exception:
+        return None
 
 
 def want_mail(now, pending, stopped=False):
