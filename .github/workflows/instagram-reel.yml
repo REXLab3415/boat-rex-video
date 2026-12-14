@@ -119,7 +119,7 @@ jobs:
             echo "::notice::6:00を過ぎているため、待たずにすぐ投稿します"
           fi
           # 待っているあいだに、ほかの流れが投稿していないかを見るため、最新の記録を取り込む
-          git pull --rebase origin main || echo "::warning::最新の記録を取り込めませんでした"
+          git pull --rebase --autostash origin main || echo "::warning::最新の記録を取り込めませんでした"
 
       - name: Instagramのリールと画像に投稿する
         if: ${{ (github.event.inputs.mode || 'post') == 'post' && steps.s.outputs.skip != 'true' }}
@@ -143,7 +143,7 @@ jobs:
             git add uploaded
             git commit -m "Instagram投稿の記録"
             for i in 1 2 3 4 5; do
-              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+              if git pull --rebase --autostash origin main && git push origin HEAD:main; then exit 0; fi
               sleep 5
             done
             echo "::warning::投稿の記録を保存できませんでした。同じ日をもう一度動かすと、二重に投稿されます"

@@ -141,7 +141,7 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "展望の材料: $D"
             for i in 1 2 3 4 5; do
-              if git pull --rebase origin main && git push origin HEAD:main; then break; fi
+              if git pull --rebase --autostash origin main && git push origin HEAD:main; then break; fi
               if [ "$i" = "5" ]; then echo "::warning::材料の保存(git push)が通りませんでした。動画づくりは続けます"; fi
               sleep 5
             done
@@ -252,7 +252,7 @@ jobs:
             git add uploaded
             git commit -m "展望の投稿の記録"
             for i in 1 2 3 4 5; do
-              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+              if git pull --rebase --autostash origin main && git push origin HEAD:main; then exit 0; fi
               sleep 5
             done
             echo "::warning::投稿の記録を保存できませんでした。同じ日をもう一度動かすと、二重に投稿されます"

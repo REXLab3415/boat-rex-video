@@ -99,7 +99,7 @@ jobs:
             git add uploaded
             git commit -m "noteの買い目メールの送信の記録"
             for i in 1 2 3 4 5; do
-              if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+              if git pull --rebase --autostash origin main && git push origin HEAD:main; then exit 0; fi
               sleep 5
             done
             echo "::warning::送信の記録を保存できませんでした。次の回で、同じメールがもう一度送られることがあります"
