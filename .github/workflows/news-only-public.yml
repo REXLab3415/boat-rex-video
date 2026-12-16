@@ -72,6 +72,8 @@ jobs:
 
       - name: 出走表を作る(画面だけを news_public に作る)
         working-directory: site
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}      # 独り言・注目モーターの文章をGeminiに書かせる鍵(未登録でも動く。そのときは自動の文章)
         run: python news_build.py
 
       - name: 作ったフォルダに、トップの画面があるか確認

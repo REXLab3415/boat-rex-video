@@ -187,6 +187,8 @@ jobs:
         id: news_build
         if: steps.guard.outputs.stopped != 'true' && steps.news_setup.outcome == 'success'
         continue-on-error: true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}      # 独り言・注目モーターの文章をGeminiに書かせる鍵(未登録でも動く。そのときは自動の文章)
         run: python news_build.py
 
       - name: 全場の出走表の公開先(Cloudflare Pages)を用意(すでにあれば、何も起きない)
