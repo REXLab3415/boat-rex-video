@@ -14,7 +14,7 @@ DSF = 2
 RED = "#ff3355"
 
 # 出走表の列の番号(見出し .hd の子と、各 .row の子は同じ並び)
-C_WAKU, C_NAME, C_KT, C_FLST, C_MAVG, C_NAT, C_LOC, C_MOTOR, C_BOAT, C_TENJI, C_KG, C_R10, C_DAY = range(13)
+C_WAKU, C_NAME, C_KT, C_FLST, C_MAVG, C_NAT, C_LOC, C_MOTOR, C_TENJI, C_KG, C_R10, C_DAY = range(12)      # サイトの出走表は12列(「ボート」の列は、なくなった。2026-12-19)
 
 JS_RECTS = """(n)=>{const rc=document.querySelector('#rc'+n); if(!rc) return null;
   const hd=rc.querySelector('.hd'); const rows=[...rc.querySelectorAll('.row')]; if(!hd||rows.length<2) return null;
@@ -102,10 +102,10 @@ def capture(base, out_dir, date, seed, check_date=True, log=print):
         pg.set_viewport_size({"width": 1782, "height": min(H, 6000)}); pg.wait_for_timeout(500)
         pg.evaluate("window.scrollTo(0,0)"); pg.wait_for_timeout(200)
         R = pg.evaluate(JS_RECTS, n)
-        if not R or len(R["hd"]) < 13 or len(R["rows"]) < 6 or any(len(x) < 13 for x in R["rows"]):
+        if not R or len(R["hd"]) < 12 or len(R["rows"]) < 6 or any(len(x) < 12 for x in R["rows"]):
             raise RuntimeError(f"出走表の表の形が想定と違います(見出し {len(R['hd']) if R else 0}列・行 {len(R['rows']) if R else 0})")
         # 列の並びが変わっていないかを、見出しの文字で確かめる(違えば、違う欄を切り出さないよう止まる)
-        expect = {C_NAME: "名前", C_KT: "BOATREXPROランク", C_FLST: "平均ST", C_MAVG: "節間平均ST", C_NAT: "全国", C_LOC: "当地", C_MOTOR: "モーター", C_BOAT: "ボート", C_TENJI: "展示タイム", C_KG: "BOATREXPROデータ", C_R10: "直近10走"}
+        expect = {C_NAME: "名前", C_KT: "BOATREXPROランク", C_FLST: "平均ST", C_MAVG: "節間平均ST", C_NAT: "全国", C_LOC: "当地", C_MOTOR: "モーター", C_TENJI: "展示タイム", C_KG: "BOATREXPROデータ", C_R10: "直近10走"}
         bad = [f"{i}列目(想定「{w}」/実際「{R['txt'][i][:14]}」)" for i, w in expect.items() if w not in R["txt"][i]]
         if bad: raise RuntimeError("出走表の列の並びが想定と違います: " + "、".join(bad))
 
@@ -152,7 +152,7 @@ def capture(base, out_dir, date, seed, check_date=True, log=print):
         grab("p_rank", [C_WAKU, C_NAME, C_KT], outline_sel=".rk")
         grab("p_st", [C_WAKU, C_FLST], outline_sel=".sc")
         grab("p_waku", [C_WAKU, C_NAT, C_LOC])
-        grab("p_motor", [C_WAKU, C_MOTOR, C_BOAT])
+        grab("p_motor", [C_WAKU, C_MOTOR])
         grab("p_r10", [C_WAKU, C_R10])
         if not grab("p_nige2", [C_WAKU, C_KG], rows_n=1, outline_sel=".sec"):
             raise RuntimeError("1号艇の「逃げた時の2着」の欄(.sec)が見つかりません")
