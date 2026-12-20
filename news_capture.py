@@ -161,19 +161,28 @@ def capture(base, out_dir, date, seed, check_date=True, log=print):
         log(f"[使える題材] 勝率ランク: {'あり' if has_rk else 'なし'} / STランク: {'あり' if has_sc else 'なし'}")
         # 場の話(4種)は、場の専用ページ(出走表のページの「…の特徴・ランキング・本日の目玉を見る」のリンク先)にある
         vhref = pg.evaluate("(()=>{const a=document.querySelector('.vbt a'); return a?a.getAttribute('href'):null})()")
-        vurl = urljoin(pg.url, vhref) if vhref else None
-        if not vurl:      # 各レースのページの「特徴・ランキング…を見る」ボタンは、サイトからなくなった(2026-12)。場の専用ページ venue_場コード.html へ、直接行く
-            vcode = os.path.basename(card["href"].rstrip("/")).split(".")[0]
-            vurl = urljoin(base, f"venue_{vcode}.html")
-            log(f"[場の専用ページ] ボタンが無いので、直接開きます: {vurl}")
-        if vurl:
-            pg.goto(vurl, wait_until="load", timeout=60000)
-            pg.wait_for_function("document.fonts.ready.then(()=>true)"); pg.wait_for_timeout(1200)
-            H2 = int(pg.evaluate("document.documentElement.scrollHeight")) + 40
-            pg.set_viewport_size({"width": 1782, "height": min(H2, 6000)}); pg.wait_for_timeout(500)
-            pg.evaluate("window.scrollTo(0,0)"); pg.wait_for_timeout(200)
-        else:
-            log("[注意] 場の専用ページへのリンク(.vbt a)がありません。今のページから撮ります")
-        element("venue_fx", ".fx", narrow=760); element("venue_pc", ".pc"); element("venue_pk", ".pk"); element("venue_pd", ".pd")
+        vcode = os.path.basename(card["href"].rstrip("/")).split(".")[0]
+        cands = ([urljoin(pg.url, vhref)] if vhref else []) + [urljoin(base, f"venue_{vcode}.html")]      # 各レースのページのボタンは、サイトからなくなった(2026-12)。場の専用ページ venue_場コード.html へ、直接行く
+        venue_ok = False
+        for vurl in cands:
+            try:
+                resp = pg.goto(vurl, wait_until="load", timeout=60000)
+                pg.wait_for_function("document.fonts.ready.then(()=>true)"); pg.wait_for_timeout(1200)
+                nfx = pg.locator(".fx").count()
+                log(f"[場の専用ページ] {vurl} → 応答 {resp.status if resp else '?'} / 題「{pg.title()[:40]}」/ 場の特徴(.fx): {'あり' if nfx else 'なし'} / 4つの枠 .pc {pg.locator('.pc').count()} .pk {pg.locator('.pk').count()} .pd {pg.locator('.pd').count()}")
+                if not nfx:
+                    continue
+                H2 = int(pg.evaluate("document.documentElement.scrollHeight")) + 40
+                pg.set_viewport_size({"width": 1782, "height": min(H2, 6000)}); pg.wait_for_timeout(500)
+                pg.evaluate("window.scrollTo(0,0)"); pg.wait_for_timeout(200)
+                element("venue_fx", ".fx", narrow=760); element("venue_pc", ".pc"); element("venue_pk", ".pk"); element("venue_pd", ".pd")
+                venue_ok = True
+                break
+            except Exception as ex:
+                log(f"[場の専用ページ] {vurl} で失敗: {str(ex)[:200]}")
+                for k in ("venue_fx", "venue_pc", "venue_pk", "venue_pd"):
+                    shots.pop(k, None)
+        if not venue_ok:
+            log("[注意] 場の専用ページを撮れませんでした。場の話は使わず、選手の話で作ります(上の「[場の専用ページ]」の行に、理由が出ています)")
         br.close()
     return shots, {"venue": card["name"], "no": n, "grade": card["grade"], "href": card["href"], "race_title": title, "has_rk": bool(has_rk), "has_sc": bool(has_sc)}

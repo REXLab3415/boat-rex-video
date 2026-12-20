@@ -81,6 +81,16 @@ def main():
     except Exception as e:
         print(f"::error title=出走表サイトの画面を撮れませんでした::{e}"); return 1
     t4, t5 = pick_topics(a.date, info)
+    # 場の話の画像は、サイトの場の専用ページから撮る。撮れた4種の中から選ぶ。1つも撮れなかった日は、場の話の代わりに、別の選手の話を使う(投稿を止めない)
+    got = [k for k in VENUE_TOPICS if VENUE_TOPICS[k][2] in shots]
+    if t4 not in got:
+        t4 = got[0] if got else None
+    T3 = VENUE_TOPICS[t4] if t4 else None
+    if not T3:
+        alt = [k for k in PLAYER_TOPICS if k != t5 and PLAYER_TOPICS[k][2] in shots and (k != "rank" or info.get("has_rk")) and (k != "st" or info.get("has_sc"))] or ["waku", "motor", "r10"]
+        t4b = random.Random(int(a.date) * 17 + 3).choice(alt)
+        T3 = PLAYER_TOPICS[t4b]
+        print(f"[内容] 場の専用ページの画像がないので、場の話の代わりに、選手の話「{t4b}」を使います")
     mm, dd = int(a.date[4:6]), int(a.date[6:8]); v, n = info["venue"], info["no"]
     # 最初の場面は3文を続けて読む。トップ画面は2文目の終わりまで映し、「○○ボート」を言い始めるところで場の一覧に切り替える
     seg1 = f"{mm}月{dd}日の注目レース。"
@@ -89,8 +99,8 @@ def main():
     line1, line1_sp = seg1 + seg2_sh + seg3, seg1 + seg2_sp + seg3
     line2 = "ごらんのメンバーで行われます。"
     # 台本 = [ロゴ, ①〜⑥]。読ませる文(spoken)と、画面に出す文(shown)は、別に持つ(エスエスエス・ボートレックスプロの読みのため)
-    spoken = [None, line1_sp, line2, VENUE_TOPICS[t4][0], LINE4, PLAYER_TOPICS[t5][0], LINE6_SPOKEN]
-    shown = [None, line1, line2, VENUE_TOPICS[t4][1], LINE4, PLAYER_TOPICS[t5][1], LINE6_SHOWN]
+    spoken = [None, line1_sp, line2, T3[0], LINE4, PLAYER_TOPICS[t5][0], LINE6_SPOKEN]
+    shown = [None, line1, line2, T3[1], LINE4, PLAYER_TOPICS[t5][1], LINE6_SHOWN]
     print(f"[内容] {v} {n}R({info['grade'] or 'グレードなし'}) / 場の話={t4} / 選手の話={t5}")
     voice = V.Voice(a.voice, a.voicevox_url, date=a.date)
     print(f"[caster] {voice.caster['id']}(声: {voice.caster['voice']})")
@@ -117,7 +127,7 @@ def main():
     at_grid = (b1["audioOffset"] + b1["audioLen"] * (ds[0] + ds[1]) / (sum(ds) or 1.0)) / b1["dur"]
     at_grid = min(max(at_grid, 0.3), 0.95)
     print(f"[切り替え] トップ画面 {at_grid * b1['dur']:.1f}秒まで(場面 {b1['dur']:.1f}秒の {at_grid * 100:.0f}%)")
-    plan = {1: [("top", 0.0), ("grid", at_grid)], 2: [("members", 0.0)], 3: [(VENUE_TOPICS[t4][2], 0.0)],
+    plan = {1: [("top", 0.0), ("grid", at_grid)], 2: [("members", 0.0)], 3: [(T3[2], 0.0)],
             4: [("kg_1", 0.0), ("kg_12", 0.5)], 5: [(PLAYER_TOPICS[t5][2], 0.0)], 6: [("grid", 0.0)]}
     for bi in range(1, len(beats)):
         beats[bi]["frames"] = [{"img": img(k), "at": at} for k, at in plan[bi]]
@@ -132,7 +142,7 @@ def main():
     mp4 = os.path.join(a.out, f"news_short_{a.date}.mp4")
     BT.render(hp, total, a.fps, mp4, wav, stills=stills, still_dir=os.path.join(a.out, "stills"))
     credit = voice.caster.get("credit") or voice.caster["voice"]
-    meta = {"date": a.date, "live": bool(a.live), "key": f"{t4}|{t5}", "venue": v, "no": n,
+    meta = {"date": a.date, "live": bool(a.live), "key": f"{t4 or '-'}|{t5}", "venue": v, "no": n,
             "title": f"【ボートレース】{mm}/{dd} {v}{n}Rの出走表|BOAT REX PRO オリジナル出走表 #Shorts",
             "description": (f"BOAT REX PRO オリジナル出走表は、レース場の特徴や、選手の独自ランクなど、公式の出走表にはない情報を載せた、ボートレース(競艇)の出走表です。\n"
                             f"今回は、{v}ボート{n}レースの出走表を紹介しました。\n\n"
@@ -141,7 +151,7 @@ def main():
                             f"■クレジット\nVOICEVOX:{credit}\n\n#ボートレース #競艇 #BOATREXPRO #Shorts"),
             "tags": ["ボートレース", "競艇", "出走表", "オリジナル出走表", "BOAT REX PRO", "Shorts", v]}
     json.dump(meta, open(os.path.join(a.out, "news_short_meta.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    json.dump({"date": a.date, "venue": v, "no": n, "grade": info["grade"], "topics": [t4, t5], "texts": [b["text"] for b in beats],
+    json.dump({"date": a.date, "venue": v, "no": n, "grade": info["grade"], "topics": [t4 or "-", t5], "texts": [b["text"] for b in beats],
                "caster": voice.caster["id"], "sec": round(total, 1)}, open(os.path.join(a.out, "news_short_info.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     if not stills: print(f"[done] {mp4} {os.path.getsize(mp4)/1e6:.1f}MB {total:.1f}秒")
     return 0
