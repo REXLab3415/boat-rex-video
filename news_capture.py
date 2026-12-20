@@ -161,8 +161,13 @@ def capture(base, out_dir, date, seed, check_date=True, log=print):
         log(f"[使える題材] 勝率ランク: {'あり' if has_rk else 'なし'} / STランク: {'あり' if has_sc else 'なし'}")
         # 場の話(4種)は、場の専用ページ(出走表のページの「…の特徴・ランキング・本日の目玉を見る」のリンク先)にある
         vhref = pg.evaluate("(()=>{const a=document.querySelector('.vbt a'); return a?a.getAttribute('href'):null})()")
-        if vhref:
-            pg.goto(urljoin(pg.url, vhref), wait_until="load", timeout=60000)
+        vurl = urljoin(pg.url, vhref) if vhref else None
+        if not vurl:      # 各レースのページの「特徴・ランキング…を見る」ボタンは、サイトからなくなった(2026-12)。場の専用ページ venue_場コード.html へ、直接行く
+            vcode = os.path.basename(card["href"].rstrip("/")).split(".")[0]
+            vurl = urljoin(base, f"venue_{vcode}.html")
+            log(f"[場の専用ページ] ボタンが無いので、直接開きます: {vurl}")
+        if vurl:
+            pg.goto(vurl, wait_until="load", timeout=60000)
             pg.wait_for_function("document.fonts.ready.then(()=>true)"); pg.wait_for_timeout(1200)
             H2 = int(pg.evaluate("document.documentElement.scrollHeight")) + 40
             pg.set_viewport_size({"width": 1782, "height": min(H2, 6000)}); pg.wait_for_timeout(500)
