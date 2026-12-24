@@ -5,10 +5,6 @@ name: ツール紹介ショート(毎日の自動投稿)
 # キャスターの声つきのショートを作って、YouTubeに投稿する。公開の設定と時刻の決まりは、ほかの動画と同じ(youtube_privacy.txt)。
 # 手動で動かしても、同じように投稿する(音声なし dummy のときだけ、投稿しない)。
 on:
-  schedule:
-    - cron: "30 2 * * *"
-    - cron: "0 4 * * *"
-    - cron: "0 6 * * *"
   workflow_dispatch:
     inputs:
       force:

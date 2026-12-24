@@ -96,6 +96,7 @@ jobs:
           exit 1
 
       - name: 動画を作る
+        if: ${{ false }}   # 答え合わせ動画(横)は廃止
         env:
           DATE_ARG: ${{ steps.d.outputs.date }}
           VOICE_INPUT: ${{ github.event.inputs.voice || 'voicevox' }}
@@ -105,6 +106,7 @@ jobs:
           python build_allrace_video.py --date "$DATE_ARG" --voice "$VOICE_INPUT" --out out
 
       - name: 動画を保存(Actionsの画面の下の Artifacts からダウンロード)
+        if: ${{ false }}   # 答え合わせ動画(横)は廃止
         uses: actions/upload-artifact@v4
         with:
           name: boat-allrace-video-${{ steps.d.outputs.date || 'latest' }}
@@ -126,7 +128,7 @@ jobs:
           python make_thumbnail.py --date "$DATE_ARG" --out out
 
       - name: YouTubeに投稿する
-        if: github.event.inputs.voice != 'dummy'
+        if: ${{ false }}   # 答え合わせ動画(横)は廃止
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
@@ -179,7 +181,7 @@ jobs:
 
       # ---- Xの投稿文を作って、メールで送る(失敗しても、動画は成功のまま)。ツールの的中が0件の日は送らない。夜のあいだは送らない(朝の x-mail.yml が送る) ----
       - name: Xの投稿文をメールで送る(失敗しても、動画は成功のまま)
-        if: ${{ !cancelled() && github.event.inputs.voice != 'dummy' && github.event.inputs.caster == '' }}
+        if: ${{ false }}   # 答え合わせ動画(横)は廃止
         continue-on-error: true
         env:
           MAIL_USER: sg34153415@gmail.com
