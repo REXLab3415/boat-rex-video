@@ -45,8 +45,22 @@ def synth_before(seed):
     return {"ok": True, "ex": ex, "tilt": [-0.5, -0.5, 0.0, -0.5, 0.0, 0.5], "wind": 2, "wave": 3, "windDir8": 3}
 
 
+def _current(tool):
+    """公開サイトの今の画面(tool.html)を作って、それを撮る"""
+    if not os.path.exists(os.path.join(tool, "news_tool.py")):
+        return tool, "boat_scenario_pro.html"
+    import sys
+    import tempfile
+    sys.path.insert(0, os.path.abspath(tool))
+    import news_tool
+    out = tempfile.mkdtemp()
+    news_tool.build(out)
+    return out, "tool.html"
+
+
 def capture(tool_dir, out_dir, venue, race_no, move_pos, move_name, tab_key, budget, seed, port=8765, live=None):
     """返す: 場面ごとの画像のリスト [{beat, files:[...]}] と、選んだ内容。失敗したら例外(固定値で埋めない)"""
+    tool_dir, page = _current(tool_dir)
     from playwright.sync_api import sync_playwright
     os.makedirs(out_dir, exist_ok=True)
     srv = serve(tool_dir, port)
@@ -65,7 +79,7 @@ def capture(tool_dir, out_dir, venue, race_no, move_pos, move_name, tab_key, bud
         pg.route("**/api/hit*", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
         errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        pg.goto(f"http://127.0.0.1:{port}/boat_scenario_pro.html")
+        pg.goto(f"http://127.0.0.1:{port}/{page}")
         pg.wait_for_function("document.fonts.ready.then(()=>true)")
         pg.wait_for_timeout(1500)
         if not pg.evaluate("typeof BSP_MEMBER!=='undefined' && BSP_MEMBER"):

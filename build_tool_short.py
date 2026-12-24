@@ -173,8 +173,9 @@ def main():
     data = {"brand": "BOAT REX PRO", "beats": beats, "images": images, "caster": casters.caster_json(voice.caster)}
     shutil.copytree(os.path.join(HERE, "assets"), os.path.join(a.out, "assets"), dirs_exist_ok=True)
     casters.apply_assets(voice.caster, os.path.join(a.out, "assets"))
-    html = open(os.path.join(HERE, "tool_short_template.html"), encoding="utf-8").read().replace("/*__DATA__*/null", json.dumps(data, ensure_ascii=False))
+    html = open(os.path.join(HERE, "tool_short_template.html"), encoding="utf-8").read().replace("/*__DATA__*/null", json.dumps(data, ensure_ascii=False)).replace("tool_short_logo.png", "tiktok_logo.png" if os.environ.get("TIKTOK") else "tool_short_logo.png")
     shutil.copyfile(os.path.join(HERE, "tool_short_logo.png"), os.path.join(a.out, "tool_short_logo.png"))
+    shutil.copyfile(os.path.join(HERE, "tiktok_logo.png"), os.path.join(a.out, "tiktok_logo.png"))
     hp = os.path.join(a.out, "tool_scene.html"); open(hp, "w", encoding="utf-8").write(html)
     stills = [float(x) for x in a.stills.split(",")] if a.stills else None
     mp4 = os.path.join(a.out, f"tool_short_{a.date}.mp4")

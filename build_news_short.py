@@ -104,18 +104,19 @@ def main():
     tt = None
     if os.environ.get("TIKTOK"):      # TikTok用の紹介(4パターンの日替わり。記事の本文は読まない)
         import datetime
-        pats = [
-            ("tool", "tool", "3連単の確率と買い目がわかる解析ツールを、ログインなしの無料で使えます。", "進入コースや直前情報を入れて、ご自身の読みも反映できます。"),
-            ("syusso", "members", "全国のレース場の、オリジナル出走表を毎日更新しています。", "選手やモーターの情報を、1枚で見比べられます。"),
-            ("motor", "motor", "注目モーターのコーナーでは、調子を上げているモーターを3機取り上げています。", "どんな理由で選んだのかも、紹介しています。"),
-            ("yomimono", "tsn", "本日の特選レースは、今日注目の1レースを取り上げるコーナーです。", "運営者の独り言は、注目の選手やレースについての読み物です。"),
+        items = [
+            ("members", "全場のオリジナル出走表は、毎日更新。級別やランク、選手タイプ、モーターまで、一枚で見比べられます。"),
+            ("motor", "注目モーターのコーナーは、調子を上げている3機を取り上げて、選んだ理由を紹介しています。"),
+            ("tsn", "本日の特選レースは、今日注目の1レースを掘り下げる読み物です。"),
+            ("col", "運営者の独り言では、優勝戦や注目の選手について、自分の言葉で語っています。"),
+            ("tk", "イン逃げが堅そうなレースなど、今日の目玉も、ひと目で分かります。"),
         ]
-        pid, key, l1, l2 = pats[datetime.date(int(a.date[:4]), mm, dd).toordinal() % len(pats)]
-        head = "ボートレックスプロは、解析ツール付きの出走表サイトです。"
-        last = "くわしくは、ボートレックスプロで検索してください。20歳未満の方は、舟券を買えません。"
-        spoken = [None, head, l1, l2, last]
+        k = datetime.date(int(a.date[:4]), mm, dd).toordinal() % len(items)
+        items = items[k:] + items[:k]          # 毎日、紹介する順番を変える
+        spoken = ([None, "ボートレックスプロは、解析ツールも使える、ボートレースの専門誌サイトです。"] + [t for _, t in items]
+                  + ["解析ツールは、ログインなしの無料です。くわしくは、ボートレックスプロで検索してください。"])
         shown = list(spoken)
-        tt = {1: "top", 2: key, 3: "col" if pid == "yomimono" else key, 4: "top"}
+        tt = dict(enumerate(["top"] + [x for x, _ in items] + ["tool"], 1))
     print(f"[内容] {v} {n}R({info['grade'] or 'グレードなし'}) / 場の話={t4} / 選手の話={t5}")
     voice = V.Voice(a.voice, a.voicevox_url, date=a.date)
     print(f"[caster] {voice.caster['id']}(声: {voice.caster['voice']})")
@@ -152,8 +153,9 @@ def main():
     data = {"brand": "BOAT REX PRO", "beats": beats, "images": images, "caster": casters.caster_json(voice.caster)}
     shutil.copytree(os.path.join(HERE, "assets"), os.path.join(a.out, "assets"), dirs_exist_ok=True)
     casters.apply_assets(voice.caster, os.path.join(a.out, "assets"))
-    html = open(os.path.join(HERE, "news_short_template.html"), encoding="utf-8").read().replace("/*__DATA__*/null", json.dumps(data, ensure_ascii=False))
+    html = open(os.path.join(HERE, "news_short_template.html"), encoding="utf-8").read().replace("/*__DATA__*/null", json.dumps(data, ensure_ascii=False)).replace("news_short_logo.png", "tiktok_logo.png" if os.environ.get("TIKTOK") else "news_short_logo.png")
     shutil.copyfile(os.path.join(HERE, "news_short_logo.png"), os.path.join(a.out, "news_short_logo.png"))
+    shutil.copyfile(os.path.join(HERE, "tiktok_logo.png"), os.path.join(a.out, "tiktok_logo.png"))
     hp = os.path.join(a.out, "news_scene.html"); open(hp, "w", encoding="utf-8").write(html)
     stills = [float(x) for x in a.stills.split(",")] if a.stills else None
     mp4 = os.path.join(a.out, f"news_short_{a.date}.mp4")
