@@ -1,0 +1,101 @@
+name: TikTok用の動画を作ってメールで送る(毎日)
+on:
+  schedule:
+    - cron: "30 2 * * *"      # 日本時間11:30
+    - cron: "30 4 * * *"      # 日本時間13:30(送れていない分だけ、やり直し)
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: tiktok
+  cancel-in-progress: false
+jobs:
+  tiktok:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 公開側(boat-rex-video)を取得
+        uses: actions/checkout@v4
+        with:
+          path: pub
+      - name: 日付と、送信済みかを確認
+        id: d
+        run: |
+          D="$(TZ=Asia/Tokyo date +%Y%m%d)"
+          echo "date=$D" >> "$GITHUB_OUTPUT"
+          if grep -q news "pub/uploaded/${D}_tiktok.json" 2>/dev/null && grep -q tool "pub/uploaded/${D}_tiktok.json"; then echo "done=true" >> "$GITHUB_OUTPUT"; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
+      - name: 非公開側(boat-scenario-pro・ツール本体)を取得
+        if: steps.d.outputs.done != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: REXLab3415/boat-scenario-pro
+          ref: main
+          token: ${{ secrets.BOAT_PAT || secrets.BSP_TOKEN }}
+          path: tool
+
+      - uses: actions/setup-python@v5
+        if: steps.d.outputs.done != 'true'
+        with:
+          python-version: "3.12"
+
+      - name: 必要なものを入れる(ffmpeg・日本語フォント・Playwright)
+        if: steps.d.outputs.done != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          pip install playwright numpy pillow
+          playwright install --with-deps chromium
+
+      - name: VOICEVOXエンジンを起動(Docker)
+        if: steps.d.outputs.done != 'true'
+        run: |
+          docker run -d --name voicevox -p 127.0.0.1:50021:50021 voicevox/voicevox_engine:cpu-latest
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:50021/version > /dev/null; then echo "VOICEVOX ready"; exit 0; fi
+            sleep 3
+          done
+          echo "::error::VOICEVOXエンジンが起動しませんでした"; docker logs voicevox || true; exit 1
+
+      - name: 使い方の動画を作る
+        if: steps.d.outputs.done != 'true'
+        working-directory: pub
+        env:
+          TIKTOK: "1"
+          CASTER_SHIFT: "0"
+          DATE_ARG: ${{ steps.d.outputs.date }}
+        run: |
+          for i in 1 2 3; do
+            if python build_tool_short.py --live --date "$DATE_ARG" --tool "$GITHUB_WORKSPACE/tool" --voice voicevox --out out_tool; then exit 0; fi
+            if [ "$i" -lt 3 ]; then sleep 480; fi
+          done
+          exit 1
+      - name: サイト紹介の動画を作る
+        if: ${{ !cancelled() && steps.d.outputs.done != 'true' }}
+        working-directory: pub
+        env:
+          TIKTOK: "1"
+          CASTER_SHIFT: "2"
+          DATE_ARG: ${{ steps.d.outputs.date }}
+        run: python build_news_short.py --live --date "$DATE_ARG" --voice voicevox --out out_news
+      - name: メールで送る
+        if: ${{ !cancelled() && steps.d.outputs.done != 'true' }}
+        working-directory: pub
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          DATE_ARG: ${{ steps.d.outputs.date }}
+        run: python tiktok_mail.py --date "$DATE_ARG"
+      - name: 送信の記録を保存
+        if: ${{ !cancelled() && steps.d.outputs.done != 'true' }}
+        working-directory: pub
+        run: |
+          if [ -n "$(git status --porcelain uploaded)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add uploaded
+            git commit -m "TikTok用のメールの送信の記録"
+            for i in 1 2 3 4 5; do
+              if git pull --rebase --autostash origin main && git push origin HEAD:main; then exit 0; fi
+              sleep 5
+            done
+            exit 1
+          fi
