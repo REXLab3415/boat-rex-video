@@ -91,6 +91,12 @@ def build(date, files):
         raise DataError("保存ページに index.html がありません")
     races = []
     for rk, venue, no, href in parse_top5(files["index.html"]):
+        saved = json.loads(files.get("tenbo_picks.json", "{}")).get(f"{os.path.basename(href)[:2]}-{no}")
+        if saved:                                   # サイトに買い目を出さないので、控えから読む
+            if len(set(saved)) != NPICK or not all(re.fullmatch(r"([1-6])-(?!\1)([1-6])-(?!\1|\2)[1-6]", p) for p in saved):
+                raise DataError(f"{venue}{no}R: 控えの買い目が正しくありません")
+            races.append({"rank": rk, "venue": venue, "no": no, "picks": saved})
+            continue
         if href not in files:
             raise DataError(f"{venue}{no}R のページ({href})が保存ページにありません")
         races.append({"rank": rk, "venue": venue, "no": no, "picks": parse_picks(files[href], venue, no)})
