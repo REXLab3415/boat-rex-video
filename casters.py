@@ -35,7 +35,7 @@ def pick_for_date(date):
     if not date:
         return CASTERS[0]
     d = datetime.date(int(date[:4]), int(date[4:6]), int(date[6:8]))
-    return CASTERS[d.toordinal() % len(CASTERS)]
+    return CASTERS[(d.toordinal() + int(os.environ.get("CASTER_SHIFT") or 0)) % len(CASTERS)]   # SHIFT=同じ日の2本目を別の人にする
 
 
 def by_id(cid):

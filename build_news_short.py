@@ -101,6 +101,21 @@ def main():
     # 台本 = [ロゴ, ①〜⑥]。読ませる文(spoken)と、画面に出す文(shown)は、別に持つ(エスエスエス・ボートレックスプロの読みのため)
     spoken = [None, line1_sp, line2, T3[0], LINE4, PLAYER_TOPICS[t5][0], LINE6_SPOKEN]
     shown = [None, line1, line2, T3[1], LINE4, PLAYER_TOPICS[t5][1], LINE6_SHOWN]
+    tt = None
+    if os.environ.get("TIKTOK"):      # TikTok用の紹介(4パターンの日替わり。記事の本文は読まない)
+        import datetime
+        pats = [
+            ("tool", "tool", "3連単の確率と買い目がわかる解析ツールを、ログインなしの無料で使えます。", "進入コースや直前情報を入れて、ご自身の読みも反映できます。"),
+            ("syusso", "members", "全国のレース場の、オリジナル出走表を毎日更新しています。", "選手やモーターの情報を、1枚で見比べられます。"),
+            ("motor", "motor", "注目モーターのコーナーでは、調子を上げているモーターを3機取り上げています。", "どんな理由で選んだのかも、紹介しています。"),
+            ("yomimono", "tsn", "本日の特選レースは、今日注目の1レースを取り上げるコーナーです。", "運営者の独り言は、注目の選手やレースについての読み物です。"),
+        ]
+        pid, key, l1, l2 = pats[datetime.date(int(a.date[:4]), mm, dd).toordinal() % len(pats)]
+        head = "ボートレックスプロは、解析ツール付きの出走表サイトです。"
+        last = "くわしくは、ボートレックスプロで検索してください。20歳未満の方は、舟券を買えません。"
+        spoken = [None, head, l1, l2, last]
+        shown = list(spoken)
+        tt = {1: "top", 2: key, 3: "col" if pid == "yomimono" else key, 4: "top"}
     print(f"[内容] {v} {n}R({info['grade'] or 'グレードなし'}) / 場の話={t4} / 選手の話={t5}")
     voice = V.Voice(a.voice, a.voicevox_url, date=a.date)
     print(f"[caster] {voice.caster['id']}(声: {voice.caster['voice']})")
@@ -129,6 +144,8 @@ def main():
     print(f"[切り替え] トップ画面 {at_grid * b1['dur']:.1f}秒まで(場面 {b1['dur']:.1f}秒の {at_grid * 100:.0f}%)")
     plan = {1: [("top", 0.0), ("grid", at_grid)], 2: [("members", 0.0)], 3: [(T3[2], 0.0)],
             4: [("kg_1", 0.0), ("kg_12", 0.5)], 5: [(PLAYER_TOPICS[t5][2], 0.0)], 6: [("tool" if "tool" in shots else "grid", 0.0), ("grid", 0.6)]}
+    if tt:
+        plan = {i: [(k if k in shots else "top", 0.0)] for i, k in tt.items()}
     for bi in range(1, len(beats)):
         beats[bi]["frames"] = [{"img": img(k), "at": at} for k, at in plan[bi]]
     beats[0]["frames"] = []

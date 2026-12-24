@@ -49,6 +49,8 @@ def beats_for(c, date):
     """言い回しは、日付で決める(同じ日は、何度作っても同じ)。変わるのは、冒頭・攻め筋・確率帯・最後の4か所"""
     rnd = random.Random(int(date) * 31 + 7)
     op, mv, cl = rnd.choice(OPEN), rnd.choice(MOVE_LINE), rnd.choice(CLOSE)
+    if os.environ.get("TIKTOK"):
+        cl = "使い方は以上です。ボートレックスプロで検索してください。"
     bd = BAND_PRE + rnd.choice(BAND_END[c["tab"][0]])
     return [None, op.format(v=c["venue"], n=c["no"]), "レース場と、レース番号を選択します。", "直前情報を読み込んで、", "スリット隊形を予想します。",
             mv.format(p=c["pos"], m=TC.MOVE_SPOKEN.get(c["move"], c["move"])), bd, "解析実行ボタンを押して、", "資金配分ボタンを押します。",

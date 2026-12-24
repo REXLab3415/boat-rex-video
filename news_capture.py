@@ -79,6 +79,13 @@ def capture(base, out_dir, date, seed, check_date=True, log=print):
         try:      # 無料の解析ツールの画面
             tp = newpage(600); tp.goto(urljoin(base, "tool.html"), wait_until="load", timeout=60000); tp.wait_for_timeout(2500)
             p3 = os.path.join(out_dir, "02_tool.png"); tp.screenshot(path=p3); shots["tool"] = p3; tp.close()
+            if os.environ.get("TIKTOK"):
+                for k, sel in (("motor", ".mth"), ("tsn", ".tsn"), ("col", ".colm")):
+                    mp = newpage(600); mp.goto(base, wait_until="load", timeout=60000); mp.wait_for_timeout(1500)
+                    if mp.locator(sel).count():
+                        mp.locator(sel).first.evaluate("e=>e.scrollIntoView()")
+                        p4 = os.path.join(out_dir, f"03_{k}.png"); mp.screenshot(path=p4); shots[k] = p4
+                    mp.close()
         except Exception as e:
             log(f"[警告] ツールの画面を撮れませんでした: {e}")
         pg.context.close()
