@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """出走表サイト(https://boat-rex-pro.com/)の今日のトップ画面を撮って、固定の説明文といっしょに送る。
   Instagram … トップ画面(ページ全体)の画像を、自動で投稿する
-  X         … 固定の投稿文+「Xの投稿画面を開くリンク」を、メールで送る(投稿はREXが手でタップ)。
-              メールには、YouTubeショートが選んだレースの出走表ページ(ページ全体)の画像を付ける
+  X         … 【本日の特選レース】の記事の先頭 +「続きは」+サイトのURL を、メールで送る(投稿はREXが手でする)。
+              メールには、特選レースの出走表ページ(ページ全体)の画像を付ける(投稿に使う)
   python site_post.py --date 20261119 --out out                 → 今日の分を送る(同じ日は、Instagram・メールとも1回だけ)
   python site_post.py --date 20261119 --out out --force         → 送信済みでも、もう一度送る
   python site_post.py --date 20261118 --base https://boat-rex-pro.com/2026-11-18/ --out out --check
                                                                 → 撮影と文の確認だけ(投稿もメールもしない)
 今日の日付がトップ画面に出ていなければ(サイトの更新前)、何も送らずに赤で止まる(あとの時刻の回でやり直す)。
 """
-import argparse, json, os, random, smtplib, sys, time, urllib.parse
+import argparse, json, os, random, re, smtplib, sys, time, urllib.parse
 from datetime import datetime, timezone, timedelta
 from email.header import Header
 from email.mime.image import MIMEImage
@@ -21,19 +21,48 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import x_post_mail as X          # noqa: E402  (文字数の数え方)
 import instagram_reel as I       # noqa: E402  (Instagramへの投稿の部品)
-import news_capture as NC        # noqa: E402  (サイト紹介ショートと同じ「場」の選び方)
 
 SITE = "https://boat-rex-pro.com/"
 IG_W, IG_H = 1080, 1350                      # Instagramの画像は、縦長が4:5まで。トップ画面は縦に長いので、ページ全体を縮めて、左右に余白を足して4:5にする
 
-def x_text(date):
-    """Xの投稿文。URLの後ろに日付の印(?d=日付)を付けて、毎日別のURLにする(Xが前の日のカードを覚えていても、関係なくなる。表示は同じ)"""
-    return ("BOAT REX PRO オリジナル出走表(無料・毎朝更新)\n"
-            "全場の出走表を、過去1年の独自データで。モーター気配・節間成績・ST・コース別1着率・決まり手・3連単の出目まで見られます。\n"
-            "#ボートレース #競艇\n" + SITE + f"?d={date}")
+X_NG = ("買い目", "boat-rex", "BOAT REX", "http", "ご活用")      # これを含む文は、Xの投稿文に入れない(サイトに買い目は出していないため)
+X_LIMIT = 280                                                  # 無料アカウントの上限(日本語は1文字=2、URLは23)
 
 
-X_TEXT = x_text("00000000")      # 文字数の確認用
+def x_body(article, room):
+    """記事の先頭から、文の区切りで、room(Xの数え方)に入るところまでを返す。入れる文が無ければ空文字"""
+    sents = [t.strip() for t in re.findall(r"[^。!?!?\n]+[。!?!?]*", article or "")]
+    sents = [t for t in sents if t and not any(w.lower() in t.lower() for w in X_NG)]
+    body = ""
+    for t in sents:
+        if X.x_weight(body + t) > room:
+            break
+        body += t
+    if body or not sents:
+        return body
+    cut = sents[0]                       # 最初の1文だけで長すぎるときは、「、」で切る。無ければ文字で切る
+    while cut and X.x_weight(cut + "…") > room:
+        cut = cut[:-1]
+    k = cut.rfind("、")
+    return (cut[:k] if k >= len(cut) // 2 else cut) + "…"
+
+
+def x_text(date, venue, no, article):
+    """Xの投稿文(特選レースの記事の先頭 +「続きは」+サイトのURL)。
+    URLの後ろに日付の印(?d=日付)を付けて、毎日別のURLにする(Xが前の日のカードを覚えていても、関係なくなる)"""
+    url = SITE + f"?d={date}"
+    head = f"【本日の特選レース】{venue}{no}R\n"
+    tags = "\n#ボートレース #競艇\n"
+    body = x_body(article, X_LIMIT - 23 - X.x_weight(head + tags + "続きは👇\n"))
+    if body:
+        return head + body + tags + "続きは👇\n" + url
+    return head + tags.lstrip("\n") + "出走表はこちら👇\n" + url
+
+
+def x_len(text, date):
+    return X.x_weight(text.replace(SITE + f"?d={date}", "")) + 23
+
+
 IG_TEXT = ("BOAT REX PRO オリジナル出走表(無料・毎朝更新)\n"
            "開催している全場を、場ごとの新聞にしました。公式の成績データから、過去1年の実績を独自に計算しています。\n\n"
            "・勝率ランク(SSS/SS/S)と平均STランク\n"
@@ -42,7 +71,7 @@ IG_TEXT = ("BOAT REX PRO オリジナル出走表(無料・毎朝更新)\n"
            "・1号艇の逃げ率・差され率・まくられ率\n"
            "・場の特徴、コース別1着率、決まり手ランキング\n"
            "・前日の展示タイムTOP10、3連単の出目ランキング\n"
-           "・解析ツールの買い目(朝に公開。後出しではありません)\n\n"
+           "\n"
            + SITE + "\n"
            "的中・収益を保証するものではありません。\n"
            "#ボートレース #競艇 #出走表")
@@ -108,11 +137,25 @@ def capture(base, out_dir, date, check_images=True, log=print):
             res["og"] = (False, "サイトのトップに、リンク用の画像の設定(og:image)がまだありません。サイトの更新が、この機能の前の版のままかもしれません")
         else:
             res["og"] = og_image_ok(pg.context, og_url, date)
-        cards = pg.evaluate("""[...document.querySelectorAll('a.vc')].map(a=>({href:a.getAttribute('href'),
-            grade:((a.querySelector('.bg')||{}).textContent||'').trim(), name:a.querySelector('.nm').textContent.trim()}))""")
-        if not cards:
-            raise RuntimeError("トップ画面に、開催中の場がありません(a.vc が0個)")
-        card = NC.pick_card(cards, int(date))        # YouTubeのサイト紹介ショートと同じ選び方(グレードが一番高い場。同じなら日付で決める)
+        # ---- 特選レース(トップの【本日の特選レース】の、場・レース・記事) ----
+        tk = pg.evaluate("""(()=>{const el=document.querySelector('.tsn'); if(!el) return null;
+            const a=el.querySelector('a.tsk'), p=el.querySelector('.tsp');
+            return (a&&p)?{href:a.getAttribute('href'), label:a.textContent.trim(), text:p.innerText.trim()}:null})()""")
+        if not tk:
+            raise RuntimeError("トップ画面に【本日の特選レース】がありません(.tsn が読めません)")
+        m = re.match(r"(.+?)ボート(\d{1,2})R", tk["label"])
+        if not m:
+            raise RuntimeError(f"特選レースの場とレース番号が読めません({tk['label']})")
+        venue, no = m.group(1), int(m.group(2))
+        try:                              # 運営者が /admin で書き換えた文章があれば、そちらを使う(サイトの表示と同じ)
+            resp = pg.context.request.get(urljoin(base, f"/api/tokusen?d={date}"), timeout=20000)
+            own = (resp.json().get("text") or "").strip() if resp.status == 200 else ""
+        except Exception as e:
+            log(f"[特選レース] 書き換えた文章は確認できませんでした({type(e).__name__})。画面の文章を使います")
+            own = ""
+        res["article"] = own or tk["text"]
+        if not res["article"]:
+            raise RuntimeError("特選レースの記事が空です")
         raw = os.path.join(out_dir, "_top_full.png")
         pg.screenshot(path=raw, full_page=True)                       # ページ全体(上から下まで)
         im = Image.open(raw).convert("RGB")
@@ -124,41 +167,34 @@ def capture(base, out_dir, date, check_images=True, log=print):
         top = os.path.join(out_dir, f"site_top_{date}.jpg")
         canvas.save(top, "JPEG", quality=92)
         res["top"] = top
-        log(f"[トップ] {len(cards)}場開催 / ページ全体 {im.width}x{im.height} → 画像 {IG_W}x{IG_H}(縮尺 {sc:.2f}) / 選んだ場: {card['name']}({card['grade'] or 'グレードなし'})")
+        log(f"[トップ] ページ全体 {im.width}x{im.height} → 画像 {IG_W}x{IG_H}(縮尺 {sc:.2f}) / 特選レース: {venue}{no}R")
         pg.context.close()
 
-        # ---- 選ばれた場の、最終レースの出走表ページ ----
+        # ---- 特選レースの出走表ページ ----
         pg = newpage(1782)
-        pg.goto(urljoin(base, card["href"]), wait_until="load", timeout=60000)
+        pg.goto(urljoin(base, tk["href"]), wait_until="load", timeout=60000)
         pg.wait_for_function("document.fonts.ready.then(()=>true)"); pg.wait_for_timeout(1200)
-        # レースごとに別ページ: 最終レースのページへ移る(古い形のページは、移るリンクがないので、そのまま)
-        ids0 = pg.evaluate("[...document.querySelectorAll('#rbt [data-r]:not(.dis):not([disabled])')].map(e=>parseInt(e.getAttribute('data-r')))")
-        if ids0:
-            href0 = pg.evaluate("(n)=>{const a=document.querySelector('#rbt a[data-r=\"'+n+'\"]'); return a?a.getAttribute('href'):null}", max(ids0))
-            if href0:
-                pg.goto(urljoin(pg.url, href0), wait_until="load", timeout=60000)
-                pg.wait_for_function("document.fonts.ready.then(()=>true)"); pg.wait_for_timeout(1200)
-        ids = pg.evaluate("[...document.querySelectorAll('.rc')].map(e=>parseInt(e.id.replace('rc','')))")
-        if not ids:
-            raise RuntimeError("レースがありません(.rc が0個)")
-        n = max(ids)                                  # サイト紹介ショートと同じ「最終レース」
+        n = no
+        if not pg.evaluate("(n)=>!!document.querySelector('#rc'+n)", n):
+            raise RuntimeError(f"{venue}{n}Rの出走表がありません(#rc{n})")
         pg.evaluate("(n)=>{location.hash='#r'+n}", n); pg.wait_for_timeout(700)
         if pg.evaluate("(n)=>getComputedStyle(document.querySelector('#rc'+n)).display", n) == "none":
             raise RuntimeError(f"{n}Rの出走表が表示されません")
         title = pg.inner_text(f"#rc{n} .rt").replace("← スワイプ", "").strip()
         rp = os.path.join(out_dir, f"_race_{date}.png")
         H2 = int(pg.evaluate("document.documentElement.scrollHeight")) + 40      # ページ全体が画面に入る高さにして、出走表の箱の座標で切り出す
-        pg.set_viewport_size({"width": 1782, "height": min(H2, 6000)}); pg.wait_for_timeout(500)
+        W2 = max(1782, int(pg.evaluate("document.documentElement.scrollWidth")))      # 横に長いページは、右が切れない幅にする
+        pg.set_viewport_size({"width": W2, "height": min(H2, 6000)}); pg.wait_for_timeout(500)
         pg.evaluate("window.scrollTo(0,0)"); pg.wait_for_timeout(200)
         box = pg.evaluate("""(n)=>{const b=document.querySelector('#rc'+n).getBoundingClientRect(); return {width:b.width,height:b.height}}""", n)
         if box["width"] < 600 or box["height"] < 200:
             raise RuntimeError(f"{n}Rの出走表の大きさが想定と違います({box['width']:.0f}x{box['height']:.0f})")
-        pg.screenshot(path=rp, full_page=True)                        # 場のページ全体(上から下まで)
+        pg.screenshot(path=rp, timeout=90000)                        # ページ全体が入る画面の大きさにして撮る(full_page は、ページによって終わらないことがある)
         race = os.path.join(out_dir, f"race_{date}.jpg")
         Image.open(rp).convert("RGB").save(race, "JPEG", quality=90)
         res["race"] = race
-        res["info"] = {"venue": card["name"], "no": n, "grade": card["grade"], "title": title}
-        log(f"[出走表] {card['name']} {n}R({title}) / {os.path.getsize(race) / 1e6:.1f}MB")
+        res["info"] = {"venue": venue, "no": n, "title": title}
+        log(f"[出走表] {venue} {n}R({title}) / {os.path.getsize(race) / 1e6:.1f}MB")
         br.close()
     return res
 
@@ -195,17 +231,17 @@ def send_mail(date, text, race_jpg, info):
     if not user or not pw:
         raise RuntimeError("GMAIL_APP_PASSWORD(または MAIL_USER)が登録されていないため、メールを送れません")
     m, d = int(date[4:6]), int(date[6:8])
-    wt = X.x_weight(text.replace(f"{SITE}?d={date}", "")) + 23
+    wt = x_len(text, date)
     intent = "https://x.com/intent/tweet?text=" + urllib.parse.quote(text, safe="")
     subject = f"【X投稿】{m}/{d} 出走表サイトの紹介(画像つき)"
     cap = f"{info['venue']}{info['no']}R" + (f"({info['grade']})" if info.get("grade") else "")
-    plain = ("下のリンクを押すと、文章が入った状態でXの投稿画面が開きます。文章の最後のURLから、画像つきのカードが出ます。\n"
-             f"(このメールに付いている「{cap}の出走表」の画像は、確認用です。投稿には使わなくて大丈夫です)\n"
+    plain = ("1. このメールの画像「{cap}の出走表」を保存します。\n2. 下のリンクを押すと、文章が入った状態でXの投稿画面が開きます。\n3. 保存した画像を付けて、投稿します。\n"
+             .replace("{cap}", cap) +
+             ""
              "開かないとき・文字が崩れるときは、下の「投稿文」をコピーして、Xに貼り付けてください。\n"
              f"\n▼Xの投稿画面を開く\n{intent}\n\n▼投稿文(コピー用)\n{text}\n")
     esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    html = ("<p>下のリンクを押すと、文章が入った状態でXの投稿画面が開きます。文章の最後のURLから、画像つきのカードが出ます。<br>"
-            f"(このメールに付いている「{cap}の出走表」の画像は、確認用です。投稿には使わなくて大丈夫です)<br>"
+    html = (f"<p>1. このメールの画像「{cap}の出走表」を保存します。<br>2. 下のリンクを押すと、文章が入った状態でXの投稿画面が開きます。<br>3. 保存した画像を付けて、投稿します。<br>"
             "開かないとき・文字が崩れるときは、下の「投稿文」をコピーして、Xに貼り付けてください。</p>"
             f"<p><a href=\"{intent}\" style=\"font-size:20px;font-weight:bold\">▶ Xの投稿画面を開く</a></p>"
             f"<p>▼投稿文(コピー用)</p><p style=\"white-space:pre-wrap;border:1px solid #ccc;padding:10px\">{esc(text)}</p>")
@@ -252,8 +288,7 @@ def main():
     if not a.check and not need_ig and not need_mail:
         print(f"::notice::{date} は、Instagramもメールも送信済みです。何もしません(もう一度送るときは force にチェックを入れてください)")
         return 0
-    text_x = x_text(date)
-    print(f"[文字数] X {X.x_weight(text_x.replace(SITE + '?d=' + date, '')) + 23} / 280 ・ Instagram {len(IG_TEXT)} / 2200")
+    print(f"[文字数] Instagram {len(IG_TEXT)} / 2200")
 
     def waiting(msg):
         """「いまは無理で、あとの回ならできる」とき。最後の回なら赤、そうでなければ、送らずに終わる(黄色の注意)"""
@@ -272,6 +307,9 @@ def main():
         return 1
     og_ok, og_why = r.get("og", (False, "og の確認が行われませんでした"))
     print(f"[リンク用の画像] {'OK' if og_ok else 'まだ'}: {og_why}")
+    info = r["info"]
+    text_x = x_text(date, info["venue"], info["no"], r["article"])
+    print(f"---- Xの投稿文({x_len(text_x, date)} / {X_LIMIT}) ----\n{text_x}\n--------")
     if a.check:
         print("[確認のみ] 投稿もメールもしません。画像は out に保存しました")
         return 0

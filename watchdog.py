@@ -13,7 +13,6 @@
   5. 出走表サイトの紹介(T)   10:10〜19:00 uploaded/T_site_ig.json か T_site_mail.json が無い → site-post.yml を起動
   6. 紹介ショート(T)        12:10〜19:00 uploaded/T_newsshort.json が無い → news-short.yml を起動
   7. ツール紹介ショート(T)   15:10〜19:30 uploaded/T_toolshort.json が無い → tool-short.yml を起動
-  9. 買い目の画像メール(T)   7:10〜19:00  uploaded/T_note_mail.json が無い → note-mail.yml を起動(毎日の更新のあとの自動の回が、動かなかったときの保険)
   8. 厳選5Rの展望(T)        3:15〜8:00   uploaded/T_tenbo.json が無い(今日の毎日の更新は成功している) → tenbo.yml を起動(tenbo_enabled.txt が on のときだけ)
 
 二重起動の防止: 動いている・順番待ち・直近20分以内に起動した実行があれば、起動しない。投稿記録がある項目は、何もしない。
@@ -272,15 +271,6 @@ def decide(env):
                    ["site-post.yml"], day0, 12, "site-post.yml", {}, False)
         elif not ok:
             pending.append(f"出走表サイトの紹介({T})が、まだ投稿されていません(自動のやり直しは上限に達しました)")
-
-    # 9. 買い目の画像メール(今日分。noteに貼る用)。毎日の更新が成功したあとに自動で動くが、その回が動かなかった・失敗したときに、起こし直す
-    if inwin(7, 10, 19):
-        ok = env.rec(T + "_note_mail") is not None
-        if not ok and manual_starts("note-mail.yml", day0) < 12:
-            handle("notemail", f"買い目の画像メール({T})が、まだ送られていません", True,
-                   ["note-mail.yml"], day0, 12, "note-mail.yml", {}, False)
-        elif not ok:
-            pending.append(f"買い目の画像メール({T})が、まだ送られていません(自動のやり直しは上限に達しました)")
 
     # 6. 紹介ショート(今日分)
     if inwin(12, 10, 19):
