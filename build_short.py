@@ -86,11 +86,7 @@ def build_beats(date, day, top, bands, compact):
     else:
         verdict = "ツールの買い目に、的中はありません。"
     all_venues = day.get("scope") == "全場" and not day.get("fails")
-    if compact:
-        end = "答え合わせは、チャンネルの最新動画で。"
-    else:
-        end = ("全場の答え合わせは、チャンネルの最新動画で。" if all_venues
-               else "ほかのレースの答え合わせは、チャンネルの最新動画で。")
+    end = "無料の解析ツールの利用は、プロフィール欄のリンクから。"
     # 最初の3つは、続けて1文に聞こえる(文の途中なので、句点を付けない)
     texts = [f"{m}月{d}日、本日、ツールが的中した中で、払戻金の最高額は、{top['venue']}ボート、{top['no']}レース",
              f"3連単、{a}、{b}、{c}",
@@ -182,6 +178,7 @@ def build_meta(date, day, top, bands, hit_keys):
         print("::notice::横動画の投稿の記録(uploaded/日付.json)がないため、概要欄に横動画のリンクは入れません")
     lines += [f"{m}/{d}のボートレース、{top['venue']}{top['no']}Rの3連単{top['win']}。"
               f"ボートレース解析ツール「BOAT REX PRO」の買い目で答え合わせ。{verdict}",
+              f"無料の解析ツールと出走表は、プロフィール欄のリンクから(ログイン不要)。",
               f"公式サイト: {SITE_URL}", "",
               "■クレジット", f"VOICEVOX:{CREDIT_NAME}", "",
               "#Shorts #ボートレース #競艇 #3連単"]
@@ -234,9 +231,7 @@ def main():
             "date": date, "dateLabel": f"{m}/{d}", "brand": args.brand, "venue": top["venue"], "no": top["no"],
             "win": str(top["win"]).split("-"), "payText": f"{pay:,}", "nohit": not hit_keys, "verdictAt": round(verdict_at, 3),
             "bands": [{"label": bd["label"], "lo": bd["lo"], "hi": bd["hi"], "hit": bool(top["bandHit"][bd["key"]])} for bd in bands],
-            "bubble": (["全場の答え合わせは", "チャンネルの最新動画で"] if (beats[4]["text"].startswith("全場"))
-                       else ["ほかのレースの答え合わせは", "チャンネルの最新動画で"] if beats[4]["text"].startswith("ほか")
-                       else ["答え合わせは", "チャンネルの最新動画で"]),
+            "bubble": ["無料の解析ツールは", "プロフィール欄のリンクから"],
             "beats": beats,
         }
         data["caster"] = casters.caster_json(voice.caster)

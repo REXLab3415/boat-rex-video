@@ -76,6 +76,11 @@ def capture(base, out_dir, date, seed, check_date=True, log=print):
         box = pg.evaluate("""()=>{const g=document.querySelector('.vg'); if(!g) return null; const b=(g.parentElement||g).getBoundingClientRect(); return {x:b.x+scrollX,y:b.y+scrollY,width:b.width,height:b.height}}""")
         if not box: raise RuntimeError("場の一覧(.vg)が見つかりません")
         p2 = os.path.join(out_dir, "02_grid.png"); pg.screenshot(path=p2, clip=box, full_page=True); shots["grid"] = p2
+        try:      # 無料の解析ツールの画面
+            tp = newpage(600); tp.goto(urljoin(base, "tool.html"), wait_until="load", timeout=60000); tp.wait_for_timeout(2500)
+            p3 = os.path.join(out_dir, "02_tool.png"); tp.screenshot(path=p3); shots["tool"] = p3; tp.close()
+        except Exception as e:
+            log(f"[警告] ツールの画面を撮れませんでした: {e}")
         pg.context.close()
         # ---- 場のページ ----
         pg = newpage(1782)

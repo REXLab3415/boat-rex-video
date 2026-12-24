@@ -232,7 +232,7 @@ def main():
         print(f"::notice::{date} はツールの的中が0件のため、Instagramには投稿しません")
         return 0
     url = X.video_url(date)
-    caption = post["text"] + f"\n{X.HASHTAGS}" + (f"\n{url}" if url else "")
+    caption = post["text"] + f"\n{X.HASHTAGS}" + (f"\n{url}" if url else "") + "\n無料の解析ツールは、プロフィールのリンクから(ログイン不要)"
     print("---- 投稿文(Xと同じ) ----")
     print(caption)
     if a.dry_run:

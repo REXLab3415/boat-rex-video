@@ -232,9 +232,9 @@ def decide(env):
 
     # 1. 答え合わせ動画(前日分)
     if inwin(0, 10, 19) and not stop_text:
-        handle("video", f"答え合わせ動画({D})が、まだ上がっていません", True,
+        handle("video", f"答え合わせショート({D})が、まだ上がっていません", True,
                ["allrace-run-public.yml", "video.yml"], day0, 12,
-               "allrace-run-public.yml", {"date": Dd}, env.rec(D) is not None, consec=True)
+               "allrace-run-public.yml", {"date": Dd}, env.rec(D + "_short") is not None, consec=True)
 
     # 2. 出走表サイトの更新(今日の毎日の更新が、成功したか)
     if inwin(7, 10, 19) and not stop_text:
@@ -292,7 +292,7 @@ def decide(env):
             pending.append(f"出走表サイト紹介ショート({T})が、まだ投稿されていません(自動のやり直しは上限に達しました)")
 
     # 7. ツール紹介ショート(今日分)
-    if inwin(15, 10, 19, 30):
+    if False and inwin(15, 10, 19, 30):      # ツール紹介ショートは廃止
         ok = env.rec(T + "_toolshort") is not None
         if not ok and manual_starts("tool-short.yml", day0) < 12:
             handle("toolshort", f"ツール紹介ショート({T})が、まだ投稿されていません", True,

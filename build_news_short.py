@@ -34,8 +34,8 @@ PLAYER_TOPICS = {
     "nige2": ("1号艇が逃げた時に、2着になりやすい艇もわかります。", "1号艇が逃げた時に、2着になりやすい艇もわかります。", "p_nige2"),
 }
 LINE4 = "1号艇には、逃げ率、差され率、まくられ率。2号艇には、逃がし率が出ます。"
-LINE6_SPOKEN = "ボートレックスプロ、オリジナル出走表は、プロフィール欄のリンクから。"
-LINE6_SHOWN = "BOAT REX PRO オリジナル出走表は、プロフィール欄のリンクから。"
+LINE6_SPOKEN = "無料の解析ツールも使えます。出走表とあわせて、プロフィール欄のリンクから。"
+LINE6_SHOWN = "無料の解析ツールも使えます。出走表とあわせて、プロフィール欄のリンクから。"
 
 
 def recent_keys(date):
@@ -128,7 +128,7 @@ def main():
     at_grid = min(max(at_grid, 0.3), 0.95)
     print(f"[切り替え] トップ画面 {at_grid * b1['dur']:.1f}秒まで(場面 {b1['dur']:.1f}秒の {at_grid * 100:.0f}%)")
     plan = {1: [("top", 0.0), ("grid", at_grid)], 2: [("members", 0.0)], 3: [(T3[2], 0.0)],
-            4: [("kg_1", 0.0), ("kg_12", 0.5)], 5: [(PLAYER_TOPICS[t5][2], 0.0)], 6: [("grid", 0.0)]}
+            4: [("kg_1", 0.0), ("kg_12", 0.5)], 5: [(PLAYER_TOPICS[t5][2], 0.0)], 6: [("tool" if "tool" in shots else "grid", 0.0), ("grid", 0.6)]}
     for bi in range(1, len(beats)):
         beats[bi]["frames"] = [{"img": img(k), "at": at} for k, at in plan[bi]]
     beats[0]["frames"] = []
@@ -143,13 +143,14 @@ def main():
     BT.render(hp, total, a.fps, mp4, wav, stills=stills, still_dir=os.path.join(a.out, "stills"))
     credit = voice.caster.get("credit") or voice.caster["voice"]
     meta = {"date": a.date, "live": bool(a.live), "key": f"{t4 or '-'}|{t5}", "venue": v, "no": n,
-            "title": f"【ボートレース】{mm}/{dd} {v}{n}Rの出走表|BOAT REX PRO オリジナル出走表 #Shorts",
+            "title": f"【ボートレース】{mm}/{dd} {v}{n}Rの出走表と無料解析ツール|BOAT REX PRO #Shorts",
             "description": (f"BOAT REX PRO オリジナル出走表は、レース場の特徴や、選手の独自ランクなど、公式の出走表にはない情報を載せた、ボートレース(競艇)の出走表です。\n"
                             f"今回は、{v}ボート{n}レースの出走表を紹介しました。\n\n"
-                            f"オリジナル出走表は、プロフィール欄のリンクからご覧ください。\n"
-                            f"※掲載している買い目は、的中や利益を保証するものではありません。舟券の購入は、ご自身の判断でお願いします。\n\n"
+                            f"3連単の確率と買い目がわかる解析ツールも、ログインなしの無料で使えます。\n\n"
+                            f"出走表と解析ツールは、プロフィール欄のリンクから。\n"
+                            f"※確率や買い目は、的中や利益を保証するものではありません。舟券の購入は、ご自身の判断でお願いします。\n\n"
                             f"■クレジット\nVOICEVOX:{credit}\n\n#ボートレース #競艇 #BOATREXPRO #Shorts"),
-            "tags": ["ボートレース", "競艇", "出走表", "オリジナル出走表", "BOAT REX PRO", "Shorts", v]}
+            "tags": ["ボートレース", "競艇", "出走表", "オリジナル出走表", "解析ツール", "BOAT REX PRO", "Shorts", v]}
     json.dump(meta, open(os.path.join(a.out, "news_short_meta.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     json.dump({"date": a.date, "venue": v, "no": n, "grade": info["grade"], "topics": [t4 or "-", t5], "texts": [b["text"] for b in beats],
                "caster": voice.caster["id"], "sec": round(total, 1)}, open(os.path.join(a.out, "news_short_info.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
