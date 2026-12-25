@@ -80,6 +80,17 @@ def capture(base, out_dir, date, seed, check_date=True, log=print):
             tp = newpage(600); tp.goto(urljoin(base, "tool.html"), wait_until="load", timeout=60000); tp.wait_for_timeout(2500)
             p3 = os.path.join(out_dir, "02_tool.png"); tp.screenshot(path=p3); shots["tool"] = p3; tp.close()
             if os.environ.get("TIKTOK"):
+                import re                      # 本日の特選レースの出走表
+                tp2 = newpage(600); tp2.goto(base, wait_until="load", timeout=60000); tp2.wait_for_timeout(1500)
+                tk = tp2.evaluate("(()=>{const a=document.querySelector('.tsn a.tsk'); return a?[a.getAttribute('href'),a.textContent]:null})()")
+                m = tk and re.search(r"(\d{1,2})R", tk[1])
+                if m:
+                    tp2.goto(urljoin(base, tk[0]), wait_until="load", timeout=60000); tp2.wait_for_timeout(1200)
+                    tp2.evaluate("(n)=>{location.hash='#r'+n}", int(m[1])); tp2.wait_for_timeout(800)
+                    p5 = os.path.join(out_dir, "03_tcard.png"); tp2.locator(f"#rc{int(m[1])}").screenshot(path=p5); shots["tcard"] = p5
+                else:
+                    log("[警告] 特選レースの出走表が見つかりません")
+                tp2.close()
                 for k, sel in (("motor", ".mtr"), ("tsn", ".tsn"), ("col", ".colm"), ("tk", ".tk")):
                     mp = newpage(600); mp.goto(base, wait_until="load", timeout=60000); mp.wait_for_timeout(1500)
                     el = mp.locator(sel).first
