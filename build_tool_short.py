@@ -50,9 +50,12 @@ def beats_for(c, date):
     rnd = random.Random(int(date) * 31 + 7)
     op, mv, cl = rnd.choice(OPEN), rnd.choice(MOVE_LINE), rnd.choice(CLOSE)
     if os.environ.get("TIKTOK"):
-        cl = "使い方は以上です。ボートレックスプロで検索してください。"
+        cl = "解析ツールのほかにも、選手の独自ランク、選手タイプ、モーター気配まで、ひと目でわかるオリジナル出走表を掲載した、ボートレース専門サイト、ボートレックスプロで検索してください。"
     bd = BAND_PRE + rnd.choice(BAND_END[c["tab"][0]])
-    return [None, op.format(v=c["venue"], n=c["no"]), "レース場と、レース番号を選択します。", "直前情報を読み込んで、", "スリット隊形を予想します。",
+    op1 = op.format(v=c["venue"], n=c["no"])
+    if os.environ.get("TIKTOK"):
+        op1 = "ボートレックスプロは、自分で想定した展開で解析ができる、無料のツールです。" + op1
+    return [None, op1, "レース場と、レース番号を選択します。", "直前情報を読み込んで、", "スリット隊形を予想します。",
             mv.format(p=c["pos"], m=TC.MOVE_SPOKEN.get(c["move"], c["move"])), bd, "解析実行ボタンを押して、", "資金配分ボタンを押します。",
             "予算を入力し、オッズを読み込みます。", "すぐに、資金配分された買い目が出ます。", cl]
 
