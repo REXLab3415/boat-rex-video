@@ -11,12 +11,9 @@ USER = "sg34153415@gmail.com"
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--date", required=True); d = ap.parse_args().date
     info = json.load(open("out_tiktok/info.json", encoding="utf-8"))
-    cap = f"VOICEVOX:{info['credit']}\n{TAGS}".replace("VOICEVOX:VOICEVOX:", "VOICEVOX:")
+    cap = TAGS
     body = (f"1. 添付の動画を保存\n2. 投稿の画面を開いて、動画をドラッグ\n{URL}\n3. 下の投稿文を貼って「投稿」\n\n"
             f"----- 投稿文 -----\n{cap}\n------------------\n\n動画の長さ: {info['seconds']}秒\n")
-    if info["notes"]:
-        body += "\n【注意】\n" + "\n".join(info["notes"]) + "\n"
-    body += "\n----- 声が読んだカナ(読み間違いの確認用) -----\n" + "\n".join(info["heard"]) + "\n"
     m = EmailMessage()
     m["Subject"] = f"【TikTok投稿】{int(d[4:6])}/{int(d[6:])} 運営者の独り言"
     m["From"] = m["To"] = USER
