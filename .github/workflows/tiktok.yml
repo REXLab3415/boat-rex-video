@@ -29,29 +29,19 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: 必要なものを入れる(ffmpeg・日本語フォント・解凍)
+      - name: 必要なものを入れる(ffmpeg・日本語フォント)
         if: steps.d.outputs.done != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-cjk lhasa
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
           pip install numpy pillow
-
-      - name: VOICEVOXエンジンを起動(Docker)
-        if: steps.d.outputs.done != 'true'
-        run: |
-          docker run -d --name voicevox -p 127.0.0.1:50021:50021 voicevox/voicevox_engine:cpu-latest
-          for i in $(seq 1 60); do
-            if curl -sf http://127.0.0.1:50021/version > /dev/null; then echo "VOICEVOX ready"; exit 0; fi
-            sleep 3
-          done
-          echo "::error::VOICEVOXエンジンが起動しませんでした"; docker logs voicevox || true; exit 1
 
       - name: 独り言の動画を作る
         if: steps.d.outputs.done != 'true'
         working-directory: pub
         env:
           DATE_ARG: ${{ steps.d.outputs.date }}
-        run: python tiktok_video.py --date "$DATE_ARG" --voice voicevox --out out_tiktok
+        run: python tiktok_video.py --date "$DATE_ARG" --out out_tiktok
 
       - name: メールで送る
         if: steps.d.outputs.done != 'true'
