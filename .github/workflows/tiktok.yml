@@ -23,28 +23,18 @@ jobs:
         run: |
           D="$(TZ=Asia/Tokyo date +%Y%m%d)"
           echo "date=$D" >> "$GITHUB_OUTPUT"
-          if grep -q news "pub/uploaded/${D}_tiktok.json" 2>/dev/null && grep -q tool "pub/uploaded/${D}_tiktok.json"; then echo "done=true" >> "$GITHUB_OUTPUT"; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
-      - name: 非公開側(boat-scenario-pro・ツール本体)を取得
-        if: steps.d.outputs.done != 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: REXLab3415/boat-scenario-pro
-          ref: main
-          token: ${{ secrets.BOAT_PAT || secrets.BSP_TOKEN }}
-          path: tool
-
+          if [ "${{ github.event_name }}" = "schedule" ] && grep -q column "pub/uploaded/${D}_tiktok.json" 2>/dev/null; then echo "done=true" >> "$GITHUB_OUTPUT"; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-python@v5
         if: steps.d.outputs.done != 'true'
         with:
           python-version: "3.12"
 
-      - name: 必要なものを入れる(ffmpeg・日本語フォント・Playwright)
+      - name: 必要なものを入れる(ffmpeg・日本語フォント・解凍)
         if: steps.d.outputs.done != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-cjk
-          pip install playwright numpy pillow
-          playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg fonts-noto-cjk lhasa
+          pip install numpy pillow
 
       - name: VOICEVOXエンジンを起動(Docker)
         if: steps.d.outputs.done != 'true'
@@ -56,29 +46,15 @@ jobs:
           done
           echo "::error::VOICEVOXエンジンが起動しませんでした"; docker logs voicevox || true; exit 1
 
-      - name: 使い方の動画を作る
+      - name: 独り言の動画を作る
         if: steps.d.outputs.done != 'true'
         working-directory: pub
         env:
-          TIKTOK: "1"
-          CASTER_SHIFT: "0"
           DATE_ARG: ${{ steps.d.outputs.date }}
-        run: |
-          for i in 1 2 3; do
-            if python build_tool_short.py --live --date "$DATE_ARG" --tool "$GITHUB_WORKSPACE/tool" --voice voicevox --out out_tool; then exit 0; fi
-            if [ "$i" -lt 3 ]; then sleep 480; fi
-          done
-          exit 1
-      - name: サイト紹介の動画を作る
-        if: ${{ !cancelled() && steps.d.outputs.done != 'true' }}
-        working-directory: pub
-        env:
-          TIKTOK: "1"
-          CASTER_SHIFT: "2"
-          DATE_ARG: ${{ steps.d.outputs.date }}
-        run: python build_news_short.py --live --date "$DATE_ARG" --voice voicevox --out out_news
+        run: python tiktok_video.py --date "$DATE_ARG" --voice voicevox --out out_tiktok
+
       - name: メールで送る
-        if: ${{ !cancelled() && steps.d.outputs.done != 'true' }}
+        if: steps.d.outputs.done != 'true'
         working-directory: pub
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
