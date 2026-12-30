@@ -1,16 +1,17 @@
-name: TikTok用の動画を作ってメールで送る(毎日)
+name: X用の特選レース動画を作ってメールで送る(毎日)
 on:
   schedule:
-    - cron: "30 2 * * *"      # 日本時間11:30
-    - cron: "30 4 * * *"      # 日本時間13:30(送れていない分だけ、やり直し)
+    - cron: "20 23 * * *"     # 日本時間8:20
+    - cron: "20 0 * * *"      # 日本時間9:20(送れていない分だけ)
+    - cron: "20 1 * * *"      # 日本時間10:20(この回が最後)
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: tiktok
+  group: x-video
   cancel-in-progress: false
 jobs:
-  tiktok:
+  x-video:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -23,33 +24,31 @@ jobs:
         run: |
           D="$(TZ=Asia/Tokyo date +%Y%m%d)"
           echo "date=$D" >> "$GITHUB_OUTPUT"
-          if [ "${{ github.event_name }}" = "schedule" ] && grep -q column "pub/uploaded/${D}_tiktok.json" 2>/dev/null; then echo "done=true" >> "$GITHUB_OUTPUT"; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "${{ github.event_name }}" = "schedule" ] && grep -q race "pub/uploaded/${D}_xvideo.json" 2>/dev/null; then echo "done=true" >> "$GITHUB_OUTPUT"; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-python@v5
         if: steps.d.outputs.done != 'true'
         with:
           python-version: "3.12"
 
-      - name: 必要なものを入れる(ffmpeg・日本語フォント)
+      - name: 必要なものを入れる(ffmpeg・日本語フォント・Playwright)
         if: steps.d.outputs.done != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-cjk
-          pip install numpy pillow
+          pip install numpy pillow playwright
+          playwright install --with-deps chromium
 
-      - name: 独り言の動画を作る
-        if: steps.d.outputs.done != 'true'
-        working-directory: pub
-        env:
-          DATE_ARG: ${{ steps.d.outputs.date }}
-        run: python tiktok_video.py --date "$DATE_ARG" --out out_tiktok
-
-      - name: メールで送る
+      - name: 特選レースの動画を作って、メールで送る
         if: steps.d.outputs.done != 'true'
         working-directory: pub
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           DATE_ARG: ${{ steps.d.outputs.date }}
-        run: python tiktok_mail.py --date "$DATE_ARG"
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          EXTRA=""
+          if [ "$SCHEDULE" = "20 1 * * *" ]; then EXTRA="--final"; fi
+          python x_video.py --date "$DATE_ARG" $EXTRA
       - name: 送信の記録を保存
         if: ${{ !cancelled() && steps.d.outputs.done != 'true' }}
         working-directory: pub
@@ -58,7 +57,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add uploaded
-            git commit -m "TikTok用のメールの送信の記録"
+            git commit -m "X用の動画メールの送信の記録"
             for i in 1 2 3 4 5; do
               if git pull --rebase --autostash origin main && git push origin HEAD:main; then exit 0; fi
               sleep 5
