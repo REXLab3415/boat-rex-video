@@ -6,6 +6,10 @@ on:
     paths: [".github/workflows/live-bets.yml"]
   workflow_dispatch:
 
+concurrency:
+  group: live-bets
+  cancel-in-progress: true
+
 jobs:
   wait:
     runs-on: ubuntu-latest
@@ -26,7 +30,21 @@ jobs:
           from email.message import EmailMessage
           JST = timezone(timedelta(hours=9))
           ymd = datetime.now(JST).strftime("%Y%m%d")
+          def official_close(ymd):
+              """公式の出走表のページから、住之江の11R・12Rの締切時刻を読む"""
+              import re, sys, os
+              sys.path.insert(0, os.getcwd())
+              import official_fetch as of
+              d = of.fetch(f"https://www.boatrace.jp/owpc/pc/race/racelist?rno=11&jcd=12&hd={ymd}")
+              h = d.decode("utf-8", "replace") if d else ""
+              i = h.find("締切予定時刻")
+              t = re.findall(r">\s*(\d{1,2}:\d{2})\s*<", h[i:i + 4000]) if i >= 0 else []
+              return {str(n + 1): v for n, v in enumerate(t[:12])} if len(t) >= 12 else {}
+
+
           close = json.load(open("data/close_times.json", encoding="utf-8")).get(ymd, {}).get("12", {})
+          if not (close.get("11") and close.get("12")):
+              close = official_close(ymd)
           m = EmailMessage()
           m["Subject"] = "【買い目】住之江 受け付けました"
           m["From"] = m["To"] = "sg34153415@gmail.com"
@@ -179,6 +197,18 @@ jobs:
                       f"{text}\n\n―― 1点ずつの一覧 ――\n{lines}\n\n画像(vote.png)は、ツールの「投票用」の画面です。\n")
 
 
+          def official_close(ymd):
+              """公式の出走表のページから、住之江の11R・12Rの締切時刻を読む"""
+              import re, sys, os
+              sys.path.insert(0, os.getcwd())
+              import official_fetch as of
+              d = of.fetch(f"https://www.boatrace.jp/owpc/pc/race/racelist?rno=11&jcd=12&hd={ymd}")
+              h = d.decode("utf-8", "replace") if d else ""
+              i = h.find("締切予定時刻")
+              t = re.findall(r">\s*(\d{1,2}:\d{2})\s*<", h[i:i + 4000]) if i >= 0 else []
+              return {str(n + 1): v for n, v in enumerate(t[:12])} if len(t) >= 12 else {}
+
+
           def run_race(ymd, no, close):
               head = f"{VENUE}{no}R"
               end = None
@@ -191,7 +221,7 @@ jobs:
                   wait = (start - now()).total_seconds()
                   if wait > 0:
                       time.sleep(wait)
-              stop = end or now() + timedelta(hours=2)
+              stop = end or now() + timedelta(hours=5, minutes=30)
               reason = ""
               while True:
                   try:
@@ -223,6 +253,8 @@ jobs:
                       raise RuntimeError(f"今日({ymd})の出走表に、{VENUE}の11R・12Rがありません")
                   with open("data/close_times.json", encoding="utf-8") as f:
                       close = json.load(f).get(ymd, {}).get(JCD, {})
+                  if not (close.get("11") and close.get("12")):
+                      close = official_close(ymd)
                   for n in RACES:
                       run_race(ymd, n, close.get(str(n)))
               except Exception as e:
