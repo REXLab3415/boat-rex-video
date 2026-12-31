@@ -1,0 +1,236 @@
+name: 住之江11R・12Rの買い目をメール(今日だけ)
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/live-bets.yml"]
+  workflow_dispatch:
+
+jobs:
+  wait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: REXLab3415/boat-scenario-pro
+          ref: main
+          token: ${{ secrets.BSP_TOKEN }}
+      - name: 受け付けのメールを送って、時間まで待つ
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: |
+          cat > /tmp/w.py <<'PYEOF'
+          import json, os, smtplib, time
+          from datetime import datetime, timedelta, timezone
+          from email.message import EmailMessage
+          JST = timezone(timedelta(hours=9))
+          ymd = datetime.now(JST).strftime("%Y%m%d")
+          close = json.load(open("data/close_times.json", encoding="utf-8")).get(ymd, {}).get("12", {})
+          m = EmailMessage()
+          m["Subject"] = "【買い目】住之江 受け付けました"
+          m["From"] = m["To"] = "sg34153415@gmail.com"
+          m.set_content(f"11R 締切 {close.get('11', '不明')} / 12R 締切 {close.get('12', '不明')}\n直前情報が出たら、レースごとに買い目を送ります。")
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
+              s.login("sg34153415@gmail.com", os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", ""))
+              s.send_message(m)
+          if close.get("11"):
+              c = datetime.strptime(ymd + close["11"], "%Y%m%d%H:%M").replace(tzinfo=JST)
+              sec = (c - timedelta(minutes=40) - datetime.now(JST)).total_seconds()
+              time.sleep(max(0, min(sec, 340 * 60)))
+          PYEOF
+          python3 /tmp/w.py
+
+  bets:
+    needs: wait
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: REXLab3415/boat-scenario-pro
+          ref: main
+          token: ${{ secrets.BSP_TOKEN }}
+      - name: 必要なものを入れる
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: 直前情報を待って、買い目を送る
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          cat > /tmp/live_bets.py <<'PYEOF'
+          import functools, http.server, json, os, smtplib, sys, tempfile, threading, time
+          from datetime import datetime, timedelta, timezone
+          from email.message import EmailMessage
+
+          sys.path.insert(0, os.getcwd())
+          import allrace_run as R
+          import official_fetch as of
+          import news_tool
+
+          JST = timezone(timedelta(hours=9))
+          VENUE, JCD, RACES, BUDGET = "住之江", "12", [11, 12], 3000
+          TAB = "ml"                       # 確率(中)～確率(低)
+          USER = "sg34153415@gmail.com"
+          BASE = "https://www.boatrace.jp/owpc/pc/race/"
+
+
+          def now():
+              return datetime.now(JST)
+
+
+          def send(subject, body, png=None):
+              m = EmailMessage()
+              m["Subject"], m["From"], m["To"] = subject, USER, USER
+              m.set_content(body)
+              if png:
+                  m.add_attachment(png, maintype="image", subtype="png", filename="vote.png")
+              with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
+                  s.login(USER, os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", ""))
+                  s.send_message(m)
+
+
+          def page_text(url):
+              d = of.fetch(url)
+              return d.decode("utf-8", "replace") if d else ""
+
+
+          def read_live(ymd, no):
+              """(直前情報とオッズ, 進入の並び) か (None, 理由)"""
+              q = f"?rno={no}&jcd={JCD}&hd={ymd}"
+              h = page_text(BASE + "beforeinfo" + q)
+              b = R.parse_before(h) if h else {"ok": False, "error": "直前情報のページが取れません"}
+              if not b.get("ok"):
+                  return None, b.get("error")
+              order = R.parse_entry_order(h)
+              if not order:
+                  return None, "スタート展示の並びが読めません"
+              oh = page_text(BASE + "odds3t" + q)
+              o = R.parse_odds(oh) if oh else {"ok": False, "error": "オッズのページが取れません"}
+              if not o.get("ok"):
+                  return None, o.get("error")
+              live = {"ok": True, "venue": JCD, "race": str(no), "date": ymd, "at": now().strftime("%H:%M"),
+                      "beforeinfo": {"ok": True, "ex": b["ex"], "tilt": b["tilt"], "wind": b["wind"], "wave": b["wave"], "windDir8": b.get("wind_dir8")},
+                      "odds": {"ok": True, "count": len(o["odds"]), "odds": o["odds"]}}
+              return live, order
+
+
+          def calc(ymd, no, live, order):
+              """ツールの画面を、そのまま操作して、(買い目の一覧, 投票用の文章, 投票用の画像) を返す"""
+              from playwright.sync_api import sync_playwright
+              d = tempfile.mkdtemp()
+              news_tool.build(d)
+
+              class Q(http.server.SimpleHTTPRequestHandler):
+                  def log_message(self, *a):
+                      pass
+              srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Q, directory=d))
+              threading.Thread(target=srv.serve_forever, daemon=True).start()
+              try:
+                  with sync_playwright() as p:
+                      br = p.chromium.launch()
+                      pg = br.new_context(viewport={"width": 430, "height": 900}, device_scale_factor=2, timezone_id="Asia/Tokyo", locale="ja-JP").new_page()
+                      pg.route("**/api/live*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(live, ensure_ascii=False)))
+                      pg.route("**/api/hit*", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
+                      pg.goto(f"http://127.0.0.1:{srv.server_address[1]}/tool.html")
+                      pg.wait_for_timeout(2000)
+                      pg.evaluate("(y)=>{todayYmd=()=>y; buildFieldAverageCaches();}", ymd)
+                      pg.select_option("#track", VENUE)
+                      pg.select_option("#raceNo", f"{no}R")
+                      pg.wait_for_timeout(500)
+                      pg.click("#infoAutoBtn")
+                      pg.wait_for_timeout(1200)
+                      if "展示タイム" not in pg.inner_text("#infoOk"):
+                          raise RuntimeError("ツールに直前情報が入りません")
+                      move = pg.evaluate("""(o)=>{ document.getElementById('frontShiftToggle').checked = o.join()!=='1,2,3,4,5,6';
+                          courseOrder=o; boatMove={1:null,2:null,3:null,4:null,5:null,6:null}; renderCourseRow(false);
+                          selectMove(1,'先マイ'); return boatMove[1]; }""", order)
+                      if move != "先マイ":
+                          raise RuntimeError("先マイを選べません")
+                      pg.click("#tabML")
+                      pg.click("#runBtn")
+                      pg.wait_for_timeout(1500)
+                      pg.click("#fundOpenBtn")
+                      pg.wait_for_timeout(500)
+                      pg.fill("#budgetSelect", str(BUDGET))
+                      pg.dispatch_event("#budgetSelect", "change")
+                      pg.click("#oddsAutoBtn")
+                      pg.wait_for_timeout(2000)
+                      bets = pg.evaluate("""combos.filter(c=>!c.isSkip && c.amount>0).sort((a,b)=>a.first-b.first||a.second-b.second||a.third-b.third)
+                          .map(c=>[c.first+'-'+c.second+'-'+c.third, c.amount, c.odds])""")
+                      if not bets or not pg.is_visible("#voteBox .vote-groups"):
+                          raise RuntimeError("資金配分した買い目が出ません")
+                      text = pg.inner_text("#voteBox .vote-groups")
+                      png = pg.locator("#voteBox").screenshot()
+                      br.close()
+                  return bets, text, png
+              finally:
+                  srv.shutdown()
+
+
+          def body_of(bets, text, live, order, close):
+              lines = "\n".join(f"{k}  {a:,}円(オッズ{o})" for k, a, o in bets)
+              return (f"締切 {close or '不明'} / {live['at']} 時点の直前情報とオッズ\n進入 {'-'.join(map(str, order))} / 1コース先マイ\n"
+                      f"確率(中)～確率(低) / バランス型 / 予算{BUDGET:,}円\n購入 {len(bets)}点 合計 {sum(a for _, a, _ in bets):,}円\n\n"
+                      f"{text}\n\n―― 1点ずつの一覧 ――\n{lines}\n\n画像(vote.png)は、ツールの「投票用」の画面です。\n")
+
+
+          def run_race(ymd, no, close):
+              head = f"{VENUE}{no}R"
+              end = None
+              if close:
+                  c = datetime.strptime(ymd + close, "%Y%m%d%H:%M").replace(tzinfo=JST)
+                  start, end = c - timedelta(minutes=22), c - timedelta(minutes=4)
+                  if now() >= c:
+                      send(f"【買い目】{head} 締切を過ぎています", f"{head}の締切 {close} を過ぎたので、出せません。")
+                      return
+                  wait = (start - now()).total_seconds()
+                  if wait > 0:
+                      time.sleep(wait)
+              stop = end or now() + timedelta(hours=2)
+              reason = ""
+              while True:
+                  try:
+                      live, order = read_live(ymd, no)
+                      if live:
+                          bets, text, png = calc(ymd, no, live, order)
+                          send(f"【買い目】{head} 締切{close or ''}", body_of(bets, text, live, order, close), png)
+                          print(f"{head}: 送りました")
+                          return
+                      reason = order
+                  except (of.FetchBlocked, of.FetchRateLimited, of.FetchStopped):
+                      send(f"【買い目】{head} 公式から取れません", "公式サイトへのアクセスが止められました。ツールの画面で、直接確認してください。")
+                      raise
+                  except Exception as e:
+                      reason = f"{type(e).__name__}: {str(e)[:200]}"
+                  print(f"{head}: まだ出せません({reason})", flush=True)
+                  if now() + timedelta(seconds=90) > stop:
+                      break
+                  time.sleep(90)
+              send(f"【買い目】{head} 出せませんでした", f"理由: {reason}\nツールの画面で、直接確認してください。")
+
+
+          def main():
+              ymd = now().strftime("%Y%m%d")
+              try:
+                  with open("data/race_card_latest.json", encoding="utf-8") as f:
+                      card = json.load(f).get(ymd, {})
+                  if not all(str(n) in card.get(JCD, {}) for n in RACES):
+                      raise RuntimeError(f"今日({ymd})の出走表に、{VENUE}の11R・12Rがありません")
+                  with open("data/close_times.json", encoding="utf-8") as f:
+                      close = json.load(f).get(ymd, {}).get(JCD, {})
+                  for n in RACES:
+                      run_race(ymd, n, close.get(str(n)))
+              except Exception as e:
+                  send("【買い目】住之江 失敗しました", f"{type(e).__name__}: {str(e)[:300]}\nツールの画面で、直接確認してください。")
+                  raise
+
+
+          if __name__ == "__main__":
+              main()
+          PYEOF
+          python /tmp/live_bets.py
